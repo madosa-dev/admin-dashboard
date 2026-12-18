@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="de" data-mode="{{ 'dark' if look.mode == 'dark' else 'light' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Einkaufen">
+  <meta name="robots" content="noindex, nofollow">
+  {% with mode = look.mode, colors = look.colors %}{% include "_mode.html" %}{% endwith %}
+  <title>Einkaufen</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛒</text></svg>">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='einkauf-icon.png') }}?v={{ version }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ version }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='family.css') }}?v={{ version }}">
+</head>
+<body class="family shop-page shop-login theme-{{ look.theme }}">
+{% from "family/_icons.html" import icon %}
+<form method="post" class="tile shop-tile">
+  <h1>{{ icon('cart') }}<span>Einkaufen</span></h1>
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <label>Familien-Passwort
+    <input type="password" name="password" autofocus required autocomplete="current-password">
+  </label>
+  {% if error %}<p class="error-text">{{ error }}</p>{% endif %}
+  <button class="btn primary">Anmelden</button>
+</form>
+</body>
+</html>

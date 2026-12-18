@@ -1,0 +1,83 @@
+{# Termin anlegen: Vollbild-Blatt mit großen Feldern (oben, damit die Bildschirmtastatur sie nicht verdeckt).
+   Öffnet sich über jedes Element mit data-ev-open (optional data-date="JJJJ-MM-TT"); .ev-del löscht einen
+   am Tablet angelegten Termin. Einbinden: {{ ev.sheet(event_cal) }} im <body>, {{ ev.script() }} am Ende. #}
+{% macro sheet(target) %}
+<div class="ev-view" id="ev-view" hidden>
+  <form class="ev-form" id="ev-form" data-url="{{ url_for('family.event_add') }}" data-del="{{ url_for('family.event_delete') }}" data-csrf="{{ csrf_token() }}" novalidate>
+    <div class="ev-head"><h2>Neuer Termin</h2>
+      {% if target %}<span class="ev-cal"><i {% if target.color %}style="background: {{ target.color[:7] }}"{% endif %}></i>{{ target.name }}</span>{% endif %}</div>
+    <label>Was? <input name="title" class="ev-title" maxlength="120" autocomplete="off" autocapitalize="sentences" enterkeyhint="done" placeholder="z. B. Kinderarzt"></label>
+    <fieldset><legend>Wann?</legend>
+      <div class="ev-chips" id="ev-days"></div>
+      <div class="ev-row">
+        <label>Tag <input type="date" name="date"></label>
+        <label class="ev-allday"><input type="checkbox" name="all_day" value="1"> Ganztägig</label>
+      </div>
+      <div class="ev-row ev-times">
+        <label>Von <input type="time" name="start" step="300"></label>
+        <label>Bis <input type="time" name="end" step="300"></label>
+      </div>
+    </fieldset>
+    <label>Wo? (optional) <input name="where" maxlength="120" autocomplete="off" autocapitalize="words" enterkeyhint="done"></label>
+    <p class="ev-error" role="alert" hidden></p>
+    <div class="ev-actions">
+      <button type="button" class="draw-btn" id="ev-cancel">Abbrechen</button>
+      <button class="draw-btn primary" id="ev-save">Speichern</button>
+    </div>
+  </form>
+</div>
+{% endmacro %}
+
+{% macro script() %}
+<script>
+  (() => {
+    const view = document.getElementById("ev-view"), form = document.getElementById("ev-form"), err = form.querySelector(".ev-error"),
+          days = document.getElementById("ev-days"), el = form.elements, WD = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
+    const two = n => String(n).padStart(2, "0"), iso = d => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+    const pick = v => { el.date.value = v; days.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.date === v)); };
+    const times = () => (form.querySelector(".ev-times").hidden = el.all_day.checked);
+    const open = date => {
+      form.reset(); err.hidden = true;
+      const now = new Date();
+      days.replaceChildren(...Array.from({length: 7}, (_, i) => {     // die nächsten sieben Tage als Knöpfe
+        const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i), b = document.createElement("button");
+        b.type = "button"; b.className = "ev-chip wd-" + (d.getDay() + 6) % 7; b.dataset.date = iso(d);
+        b.textContent = i === 0 ? "Heute" : i === 1 ? "Morgen" : `${WD[d.getDay()]} ${d.getDate()}.`;
+        b.addEventListener("click", () => pick(b.dataset.date)); return b;
+      }));
+      pick(date || iso(now));
+      const h = Math.min(22, now.getHours() + 1); el.start.value = two(h) + ":00"; el.end.value = two(h + 1) + ":00";
+      times(); view.hidden = false; document.body.classList.add("event-open"); el.title.focus();
+    };
+    const close = () => { view.hidden = true; document.body.classList.remove("event-open"); };
+    const send = async (url, data) => {
+      const r = await fetch(url, {method: "POST", body: new URLSearchParams(data), headers: {"X-CSRF-Token": form.dataset.csrf, "Accept": "application/json"}});
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || "Das hat nicht geklappt.");
+    };
+    el.all_day.addEventListener("change", times);
+    el.date.addEventListener("input", () => pick(el.date.value));
+    el.start.addEventListener("input", () => {      // „bis“ zieht eine Stunde hinterher
+      const [h, m] = el.start.value.split(":").map(Number); if (isNaN(h)) return;
+      const e = Math.min(23 * 60 + 59, h * 60 + m + 60); el.end.value = two(Math.floor(e / 60)) + ":" + two(e % 60);
+    });
+    document.getElementById("ev-cancel").addEventListener("click", close);
+    document.addEventListener("keydown", e => { if (e.key === "Escape" && !view.hidden) close(); });
+    form.addEventListener("submit", async e => {
+      e.preventDefault();
+      const btn = document.getElementById("ev-save"); btn.disabled = true; err.hidden = true;
+      try { await send(form.dataset.url, new FormData(form)); location.reload(); }
+      catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
+    });
+    document.addEventListener("click", async e => {
+      const opener = e.target.closest("[data-ev-open]"), del = e.target.closest(".ev-del");
+      if (opener) open(opener.dataset.date || "");
+      if (del && confirm(`„${del.dataset.title}“ löschen? Der Termin verschwindet auch auf den Handys.`)) {
+        del.disabled = true;
+        try { await send(form.dataset.del, {cal: del.dataset.cal, uid: del.dataset.uid}); location.reload(); }
+        catch (ex) { del.disabled = false; alert(ex.message); }
+      }
+    });
+  })();
+</script>
+{% endmacro %}

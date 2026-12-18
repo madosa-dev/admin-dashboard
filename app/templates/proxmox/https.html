@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% block title %}HTTPS für Proxmox · Admin-Dashboard{% endblock %}
+{% block content %}
+{% macro step(n, st, title) %}
+<li>
+  <span class="dot {{ {'ok': 'up', 'bad': 'bad', 'wait': 'off'}.get(st.state, 'unknown') }}"
+        title="{{ {'ok': 'erledigt', 'bad': 'Problem', 'wait': 'wartet auf einen anderen Schritt', 'manual': 'von Hand'}.get(st.state, 'offen') }}"></span>
+  <div>
+    <strong>{{ n }}. {{ title }}</strong>
+    {% if st.detail %}<div class="small {{ 'error-text' if st.state == 'bad' else 'muted' }}">{{ st.detail }}</div>{% endif %}
+    {{ caller() }}
+  </div>
+</li>
+{% endmacro %}
+{% macro post(action, label, primary=false, confirm='') %}
+<form method="post" action="{{ url_for(action) }}" class="inline"{% if confirm %} data-confirm="{{ confirm }}"{% endif %}>
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <button class="btn small {{ 'primary' if primary }}" onclick="this.textContent='…'">{{ label }}</button>
+</form>
+{% endmacro %}
+
+<p class="small"><a href="{{ url_for('.index') }}">← Proxmox</a></p>
+<h1>HTTPS für Proxmox</h1>
+<p class="muted small">Let's-Encrypt-Zertifikat über die IONOS-DNS-API. Proxmox verlängert es danach selbst
+   und muss dafür nicht aus dem Internet erreichbar sein.</p>
+
+{% for e in r.errors %}<div class="flash error">{{ e }}</div>{% endfor %}
+
+<section class="card">
+  <h2>Adresse</h2>
+  <form method="post" action="{{ url_for('.https_address') }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <div class="row">
+      <label class="grow">Name
+        <span class="row tight">
+          <input name="sub" value="{{ sub }}" required>
+          {% if r.zones %}<span class="muted">.</span>
+          <select name="zone">{% for z in r.zones %}<option {{ 'selected' if z == zone }}>{{ z }}</option>{% endfor %}</select>{% endif %}
+        </span>
+      </label>
+      <label>IP im Heimnetz <input name="ip" value="{{ ip }}" placeholder="192.168.178.10" size="15" required></label>
+      {% if r.nodes | length > 1 %}
+      <label>Node <select name="node">{% for n in r.nodes %}<option {{ 'selected' if n == r.node }}>{{ n }}</option>{% endfor %}</select></label>
+      {% endif %}
+    </div>
+    <button class="btn {{ '' if s.fqdn else 'primary' }}">{{ 'Ändern' if s.fqdn else 'Weiter' }}</button>
+  </form>
+</section>
+
+{% if s.fqdn and r.dns is defined %}
+<section class="card">
+  <div class="card-head">
+    <h2>Schritte für <code>{{ s.fqdn }}</code></h2>
+    {% if r.done %}<a class="btn small" href="https://{{ s.fqdn }}:{{ port }}" target="_blank" rel="noopener">Proxmox öffnen</a>{% endif %}
+  </div>
+  <ol class="steps">
+    {% call step(1, r.dns, "DNS-Eintrag bei IONOS") %}
+      {% if r.dns.action %}{{ post('.https_dns', 'Anlegen', true) }}
+      {% elif r.dns.state == 'manual' %}<pre>A   {{ s.fqdn }}   →   {{ s.ip }}</pre>{% endif %}
+    {% endcall %}
+
+    {% call step(2, r.lan, "Im Heimnetz auflösbar") %}
+      {% if r.lan.state != 'ok' %}
+        {% if r.lan.rebind %}
+        <p class="small">Die FRITZ!Box blockiert öffentliche Namen, die auf eine Heimnetz-IP zeigen. Ausnahme eintragen:
+           <em>Heimnetz → Netzwerk → Netzwerkeinstellungen → DNS-Rebind-Schutz</em> → <code>{{ s.fqdn }}</code> → Übernehmen.</p>
+        {% endif %}
+        <p class="small muted">Nur für die Nutzung nötig, nicht fürs Zertifikat. <a href="{{ url_for('.https') }}">Erneut prüfen</a></p>
+      {% endif %}
+    {% endcall %}
+
+    {% call step(3, r.rights, "Recht für den API-Token") %}
+      {% if r.rights.state == 'ok' %}
+        <div class="small muted">Sys.Modify vorhanden.</div>
+      {% elif r.rights.state == 'todo' %}
+        <p class="small">Zum Einrichten braucht der Token einmalig das Recht <code>Sys.Modify</code>. In der Shell von Proxmox
+           (<em>pve → Shell</em>):</p>
+        <pre>pveum role add {{ role }} --privs Sys.Modify
+pveum acl modify / --tokens '{{ token_id }}' --roles {{ role }}</pre>
+        <details class="small muted help"><summary>Ohne Shell</summary>
+          <ol>
+            <li><em>Rechenzentrum → Berechtigungen → Rollen → Erstellen</em>: Name <code>{{ role }}</code>, Privileg <code>Sys.Modify</code>.</li>
+            <li><em>Berechtigungen → Hinzufügen → API-Token-Berechtigung</em>: Pfad <code>/</code>, Token <code>{{ token_id }}</code>, Rolle <code>{{ role }}</code>.</li>
+          </ol>
+        </details>
+        <p class="small muted">Danach darf es wieder weg, die Verlängerung macht Proxmox allein. <a href="{{ url_for('.https') }}">Erneut prüfen</a></p>
+      {% endif %}
+    {% endcall %}
+
+    {% call step(4, r.account, "ACME-Konto bei Let's Encrypt") %}
+      {% if r.account.state == 'todo' %}
+        <p class="small">Das darf nur root selbst, kein Token. In Proxmox <em>Rechenzentrum → ACME → Konten → Hinzufügen</em>:
+           Name <code>default</code>, deine E-Mail, Verzeichnis <em>Let's Encrypt V2</em>, AGB akzeptieren. Oder in der Shell:</p>
+        <pre>pvenode acme account register default deine@adresse.de</pre>
+        <p class="small muted">Fragt nach dem Verzeichnis: <code>0</code> = Let's Encrypt V2 (nicht 1, das ist Staging), danach nach den AGB. <a href="{{ url_for('.https') }}">Erneut prüfen</a></p>
+      {% endif %}
+    {% endcall %}
+
+    {% call step(5, r.plugin, "DNS-Plugin in Proxmox") %}
+      {% if r.plugin.state in ('todo', 'ok') %}
+      <details class="small help" {{ 'open' if r.plugin.action }}>
+        <summary>{{ 'Einrichten' if r.plugin.action else 'Schlüssel oder Wartezeit ändern' }}</summary>
+        <form method="post" action="{{ url_for('.https_plugin') }}" class="stack">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <input type="hidden" name="plugin_id" value="{{ r.plugin_id }}">
+          <label>IONOS-Schlüssel <span class="muted">(leer = der aus den Einstellungen{{ '' if ionos_ok else ', dort ist keiner' }})</span>
+            <input type="password" name="api_key" placeholder="präfix.secret" autocomplete="off"></label>
+          <label>Wartezeit nach dem DNS-Eintrag
+            <select name="delay">{% for d in (60, 120, 300) %}<option value="{{ d }}" {{ 'selected' if d == r.plugin_delay }}>{{ d }} Sekunden</option>{% endfor %}</select></label>
+          <p class="muted">Proxmox speichert den Schlüssel (nur für root lesbar) und setzt damit kurz einen TXT-Eintrag bei IONOS.
+             Ein eigener Schlüssel nur für Proxmox lässt sich später einzeln widerrufen.</p>
+          <div><button class="btn small {{ 'primary' if r.plugin.action }}" onclick="this.textContent='…'">{{ 'Anlegen' if r.plugin.action else 'Speichern' }}</button></div>
+        </form>
+      </details>
+      {% endif %}
+    {% endcall %}
+
+    {% call step(6, r.domain, "Domain am Node eintragen") %}
+      {% if r.domain.action %}{{ post('.https_domain', 'Eintragen', true) }}{% endif %}
+    {% endcall %}
+
+    {% call step(7, r.cert, "Zertifikat bestellen") %}
+      {% if r.cert.action %}
+        {{ post('.https_order', 'Neu bestellen' if r.task and r.task.ok else 'Zertifikat bestellen', true,
+                'Das bisherige Zertifikat wird ersetzt und der Webdienst von Proxmox kurz neu gestartet.' if r.cert_info and r.cert_info.kind != 'self' else '') }}
+      {% endif %}
+      {% if r.task %}
+        <div class="small">
+          {% if r.task.restarting %}<span class="muted">Proxmox startet den Webdienst neu …</span>
+          {% elif r.task.running %}<span class="muted">Läuft. Die Seite lädt alle 5 Sekunden neu.</span>
+          {% elif r.task.ok %}<span>Letzte Bestellung erfolgreich ({{ r.task.at | ts }}).</span>
+          {% elif r.task.exit %}<span class="error-text">Fehlgeschlagen: {{ r.task.exit }}</span>
+          {% else %}<span class="muted">Stand der letzten Bestellung unbekannt.</span>{% endif %}
+        </div>
+        {% if not r.task.running and not r.task.ok and r.task.exit %}
+        <p class="small muted">Häufig: Wartezeit zu kurz (in Schritt 5 auf 120 Sekunden stellen) oder der IONOS-Schlüssel gehört
+           zu einem anderen Konto als die Domain.</p>
+        {% endif %}
+        {% if r.task.lines %}<details class="small help" {{ 'open' if r.task.running or not r.task.ok }}><summary>Protokoll</summary>
+          <pre>{{ r.task.lines | join('\n') }}</pre></details>{% endif %}
+      {% endif %}
+    {% endcall %}
+
+    {% call step(8, r.switch, "Dashboard auf den Namen umstellen") %}
+      {% if r.switch.action %}
+        <p class="small muted">Das Dashboard spricht dann mit <code>{{ s.fqdn }}</code> und prüft das Zertifikat.</p>
+        {{ post('.https_switch', 'Umstellen', true) }}
+      {% endif %}
+    {% endcall %}
+  </ol>
+</section>
+
+{% if r.done and r.rights.state == 'ok' %}
+<section class="card">
+  <h2>Recht wieder entfernen</h2>
+  <p class="small">Proxmox verlängert das Zertifikat ohne das Dashboard. <code>Sys.Modify</code> braucht der Token nur,
+     um hier etwas zu ändern (und für die Update-Prüfung im Sicherheits-Check). Entfernen in der Shell von Proxmox:</p>
+  <pre class="small">pveum acl delete / --tokens '{{ token_id }}' --roles {{ role }}</pre>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}
+{% block scripts %}
+{% if r.task and r.task.running %}<script>setTimeout(() => location.reload(), 5000);</script>{% endif %}
+{% endblock %}

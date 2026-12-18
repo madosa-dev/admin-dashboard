@@ -1,0 +1,578 @@
+<!doctype html>
+<html lang="de" data-mode="{{ 'dark' if look.mode == 'dark' else 'light' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Bücher">
+  <meta name="referrer" content="no-referrer">
+  {% with mode = look.mode, colors = look.colors %}{% include "_mode.html" %}{% endwith %}
+  <title>Bücher</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📚</text></svg>">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='family-icon.png') }}?v={{ version }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ version }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='family.css') }}?v={{ version }}">
+</head>
+<body class="family shop-page book-page theme-{{ look.theme }}">
+{% from "family/_icons.html" import icon %}
+<header class="shop-head">
+  {% set fb = family_back() %}{% if fb %}<a class="ibtn" href="{{ fb }}" aria-label="Zur Familien-Seite">{{ icon('home') }}</a>{% endif %}
+  <h1>{{ icon('book') }}<span>Bücher</span></h1>
+  {% if is_admin() %}<a class="ibtn" href="{{ url_for('buecher.settings') }}" aria-label="Einrichten">{{ icon('sliders') }}</a>{% endif %}
+</header>
+
+<main class="shop-main bk-main">
+  <form class="bk-search" id="search" autocomplete="off">
+    <input id="isbn" name="q" value="{{ ref if not ref.startswith('dnb:') else '' }}" enterkeyhint="search" maxlength="120" spellcheck="false"
+           autocomplete="off" placeholder="ISBN, Titel oder Autor" aria-label="ISBN, Titel oder Autor">
+    <button type="button" class="ibtn" id="scan-btn" aria-label="Strichcode scannen">{{ icon('scan') }}</button>
+    <button class="ibtn solid" aria-label="Suchen">{{ icon('search') }}</button>
+  </form>
+  <input type="file" id="photo" accept="image/*" capture="environment" hidden>
+  <p class="bk-hint" id="hint">Strichcode scannen, ISBN eintippen (steht hinten oder im Impressum) oder nach Titel und Autor suchen –
+    auch für alte Bücher ohne ISBN. Eine Jahreszahl dazu grenzt ein, z. B. „Buddenbrooks Mann 1930“.</p>
+  <p class="shop-note" id="msg" role="status" hidden></p>
+
+  <section class="tile bk-result" id="result" aria-live="polite" hidden></section>
+
+  <section class="tile bk-hist" id="hist" aria-label="Zuletzt geprüft">
+    <div class="tile-head"><h2>Zuletzt geprüft</h2><span class="bk-sum" id="hist-sum"></span></div>
+    <ul class="bk-list" id="hist-list"></ul>
+    <p class="empty" id="hist-empty">Noch kein Buch geprüft.</p>
+  </section>
+</main>
+
+<section class="shop-view bk-cam" id="cam" role="dialog" aria-modal="true" aria-labelledby="cam-title" hidden>
+  <div class="sv-in">
+    <div class="sv-head">
+      <button type="button" class="ibtn" id="cam-close" aria-label="Schließen">{{ icon('x') }}</button>
+      <h2 id="cam-title">Strichcode scannen</h2>
+    </div>
+    <div class="bk-video"><video id="video" playsinline muted autoplay></video><span class="bk-frame" aria-hidden="true"></span></div>
+    <p class="sv-intro" id="cam-text">Strichcode quer in den Rahmen halten, etwa eine Handbreit Abstand.</p>
+    <button type="button" class="btn" id="cam-photo">{{ icon('camera') }} Lieber ein Foto machen</button>
+  </div>
+</section>
+
+{% for n in ['star', 'info', 'check', 'x', 'external', 'book', 'down', 'right'] %}<template id="ic-{{ n }}">{{ icon(n) }}</template>{% endfor %}
+
+<script src="{{ url_for('static', filename='isbn-scan.js') }}?v={{ version }}"></script>
+<script>
+(() => {
+  "use strict";
+  const CSRF = {{ csrf_token() | tojson }};
+  const URL_LOOKUP = {{ url_for('buecher.lookup') | tojson }}, URL_EST = {{ url_for('buecher.estimate') | tojson }},
+        URL_SEARCH = {{ url_for('buecher.search') | tojson }},
+        URL_STATUS = {{ url_for('buecher.estimate_status') | tojson }}, URL_FORGET = {{ url_for('buecher.forget') | tojson }};
+  const KI = {{ ki | tojson }}, EBAY = {{ ebay | tojson }};
+  // Auswahl als Listen von [Wert, Text] – tojson sortiert Objekte nach Schlüssel, die Reihenfolge soll aber bleiben
+  const {levels: LEVELS, first: FIRST, jacket: JACKET, signed: SIGNED} = {{ choices | tojson }};
+  const VERDICT = {privat: "Lohnt sich: selbst verkaufen", ankauf: "Am einfachsten: an momox & Co.",
+                   sammler: "Gesucht: Antiquariat oder eBay mit guten Fotos", lohnt_nicht: "Lohnt kaum: Flohmarkt oder verschenken"};
+  const $ = id => document.getElementById(id);
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const store = {get: k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
+                 set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* privat */ } }};
+
+  // --- kleine Bausteine (Texte immer über textContent: Daten kommen von außen) ---------------
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null && text !== "") e.textContent = text;
+    return e;
+  }
+  const ic = name => $("ic-" + name).content.firstElementChild.cloneNode(true);
+  const add = (parent, ...kids) => { for (const k of kids) if (k) parent.append(k); return parent; };
+  function money(v) {
+    const digits = v >= 20 || Number.isInteger(v) ? 0 : 2;
+    return v.toLocaleString("de-DE", {minimumFractionDigits: digits, maximumFractionDigits: digits});
+  }
+  const range = (lo, hi) => (Math.abs(hi - lo) < 0.01 ? "ca. " + money(lo) : money(lo) + "–" + money(hi)) + " €";
+  function msg(text) { $("msg").hidden = !text; $("msg").textContent = text || ""; }
+  function link(url, cls, ...kids) {
+    const a = add(el("a", cls), ...kids);
+    a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
+    return a;
+  }
+
+  async function call(url, body) {
+    try {
+      const r = await fetch(url, body === undefined ? {cache: "no-store"} :
+        {method: "POST", cache: "no-store", body: JSON.stringify(body),
+         headers: {"Content-Type": "application/json", "X-CSRF-Token": CSRF}});
+      const type = r.headers.get("Content-Type") || "";
+      if (!type.includes("json")) return {error: r.status === 400 ? "Seite bitte neu laden." : "Abgemeldet? Seite neu laden."};
+      return await r.json();
+    } catch (e) {
+      return {error: "Keine Verbindung zum Dashboard."};
+    }
+  }
+
+  // --- Angaben zum Exemplar ------------------------------------------------------------------
+  const freshEx = () => ({zustand: store.get("bk-zustand") || "gut", erst: "", umschlag: "", sign: "", notiz: ""});
+  let cur = null, ex = freshEx(), estSeq = 0, exTimer = 0;
+
+  function chips(name, options, key) {
+    const box = el("div", "bk-chips");
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", name);
+    for (const [val, label] of options) {
+      const b = el("button", "bk-chip", label);
+      b.type = "button";
+      b.setAttribute("aria-pressed", String(ex[key] === val));
+      b.addEventListener("click", () => {
+        if (ex[key] === val) return;
+        ex[key] = val;
+        if (key === "zustand") store.set("bk-zustand", val);
+        for (const o of box.children) o.setAttribute("aria-pressed", String(o === b));
+        exChanged();
+      });
+      box.append(b);
+    }
+    return add(el("div", "bk-field"), el("span", "bk-flabel", name), box);
+  }
+
+  function exChanged() {
+    if (!cur) return;
+    clearTimeout(exTimer);
+    exTimer = setTimeout(() => lookup(cur.ref, ex, true), 500);   // Spanne und Links passen sich an, schätzen erst auf Wunsch
+  }
+
+  // --- Ergebnis ---------------------------------------------------------------------------------
+  function cover(book) {
+    const box = el("div", "bk-cover");
+    box.append(ic("book"));
+    const urls = (book.covers || []).slice();
+    const img = new Image();
+    img.alt = "";
+    img.referrerPolicy = "no-referrer";
+    img.decoding = "async";
+    const next = () => { const u = urls.shift(); if (u) img.src = u; };
+    img.onload = () => { if (img.naturalWidth > 20) { box.textContent = ""; box.append(img); box.classList.add("has-img"); } else next(); };
+    img.onerror = next;
+    next();
+    return box;
+  }
+
+  function valueBox(d) {
+    const box = el("div", "bk-value");
+    box.id = "value";
+    const est = d.est, rule = d.value, running = d._running;
+    add(box, el("span", "bk-label", "Weiterverkauf"));
+    if (est) {
+      if (est.verdict) add(box, el("p", "bk-verdict v-" + est.verdict, VERDICT[est.verdict]));
+      const top = add(el("div", "bk-price-row"), el("strong", "bk-price", range(est.lo, est.hi)));
+      add(top, el("span", "bk-sure s-" + est.sure, {hoch: "ziemlich sicher", mittel: "einigermaßen sicher", niedrig: "unsicher"}[est.sure]));
+      if (est.collect) add(top, add(el("span", "bk-collect"), ic("star"), document.createTextNode("Sammlerstück")));
+      add(box, top, el("p", "bk-basis", "privat verkauft, ohne Versand · Schätzung der KI" +
+                                        (rule ? " · Angebote bei eBay: " + range(rule.lo, rule.hi) : "")));
+      if (est.buy !== null && est.buy !== undefined) {
+        const buy = add(el("p", "bk-buy"), el("span", "", "Sofort an Ankauf (momox & Co.): "),
+                        el("b", "", est.buy > 0 ? "ca. " + money(est.buy) + " €" : "nimmt keiner"));
+        const mx = (d.links || []).find(l => l.name === "momox");
+        if (mx) buy.append(link(mx.url, "bk-inline", document.createTextNode("nachsehen"), ic("external")));
+        box.append(buy);
+      }
+      add(box, el("p", "bk-why", est.why));
+      if (est.drivers && est.drivers.length) {
+        const ul = el("ul", "bk-drivers");
+        for (const t of est.drivers) ul.append(el("li", "", t));
+        box.append(ul);
+      }
+      if (est.tip) add(box, el("p", "bk-tip", est.tip));
+    } else if (rule) {
+      add(box, el("strong", "bk-price", range(rule.lo, rule.hi)), el("p", "bk-basis", "Spanne " + rule.basis +
+        " – das sind Angebotspreise, bezahlt wird meist weniger. Was momox zahlt, steht unten bei „Selbst nachsehen“."));
+    } else {
+      add(box, el("strong", "bk-price none", "Noch kein Wert"),
+          el("p", "bk-basis", KI ? "" : EBAY ? "Keine passenden Angebote bei eBay. Unten selbst nachsehen." :
+             "Unten bei den verkauften Artikeln und Antiquariaten nachsehen."));
+    }
+    if (KI) {
+      if (running) {
+        add(box, add(el("p", "bk-wait"), el("span", "bk-spin"), document.createTextNode("Die KI schätzt – das dauert bis zu einer Minute …")));
+      } else {
+        const b = el("button", "btn bk-est", est ? "Neu schätzen" : (d._stale ? "Mit diesen Angaben schätzen" : "Wert schätzen"));
+        b.type = "button";
+        b.addEventListener("click", () => startEstimate(!!est && !d._stale));
+        if (d._estError) add(box, el("p", "bk-err", d._estError));
+        box.append(b);
+      }
+    }
+    return box;
+  }
+
+  function editionBox(d) {
+    const b = d.book, e = d.edition, box = el("div", "bk-ed st-" + e.state);
+    const head = add(el("div", "bk-ed-head"), ic(e.state === "erst" ? "star" : "info"),
+      el("b", "", {erst: "Erstausgabe", spaeter: "Spätere Ausgabe", lizenz: "Lizenzausgabe", unklar: "Ausgabe"}[e.state]));
+    add(box, head, el("p", "", e.text));
+    const facts = el("dl", "bk-facts");
+    const fact = (k, v) => { if (v) add(facts, el("dt", "", k), el("dd", "", v)); };
+    fact("Ausgabe-Vermerk", b.edition);
+    fact("Original", b.original_title ? b.original_title + (b.first_year ? " (" + b.first_year + ")" : "") : "");
+    if (!b.original_title && b.first_year && b.first_year !== b.year) fact("Zuerst erschienen", String(b.first_year));
+    fact("Reihe", b.series);
+    if (b.price) fact("Neupreis " + (b.year || "damals"), money(b.price.amount) + " " + b.price.currency +
+                      (b.price.currency === "DM" ? " (" + money(b.price.eur) + " €)" : ""));
+    if (facts.children.length) box.append(facts);
+    if (d.earlier && d.earlier.length) {
+      const det = add(el("details", "bk-more"), add(el("summary"), ic("right"), el("span", "", "Frühere Ausgaben (" + d.earlier.length + ")")));
+      const ul = el("ul");
+      for (const x of d.earlier) ul.append(el("li", "", [x.year, x.publisher, x.binding, x.edition].filter(Boolean).join(" · ") +
+                                            (x.license ? " · Lizenzausgabe" : "")));
+      box.append(add(det, ul));
+    }
+    const marks = d.est && d.est.marks;
+    const later = /(\d+)\.\s*(?:-\s*\d+\.\s*)?(?:aufl|tsd|tausend|druck)/i.exec(b.edition || "");
+    const tip = el("p", "bk-marks");
+    add(tip, el("b", "", "Welcher Druck? "), document.createTextNode(marks ||
+      (later && +later[1] > 1 ? "Laut Katalog „" + b.edition + "“ – also kein Erstdruck. Steht im Impressum etwas anderes, gilt das." :
+      "Steht im Impressum (Rückseite des Titelblatts): „1. Auflage " + (b.year || "") + "“ oder eine Zahlenreihe – die kleinste Zahl ist der Druck (… 3 2 1 = erster Druck).")));
+    box.append(tip);
+    return box;
+  }
+
+  function exBox(d) {
+    const box = add(el("div", "bk-ex"), el("h3", "", "Dein Exemplar"));
+    add(box, chips("Zustand", LEVELS, "zustand"), chips("1. Auflage, 1. Druck?", FIRST, "erst"));
+    if (d.book.hardcover !== false) box.append(chips("Schutzumschlag dabei?", JACKET, "umschlag"));
+    box.append(chips("Signiert?", SIGNED, "sign"));
+    const note = el("input", "bk-note");
+    note.placeholder = "Besonderheit, z. B. Fehldruck, limitiert 123/500";
+    note.maxLength = 200;
+    note.value = ex.notiz;
+    note.setAttribute("aria-label", "Besonderheit");
+    note.addEventListener("change", () => { ex.notiz = note.value.trim(); exChanged(); });
+    box.append(note);
+    if (KI && d._stale && !d._running) {                  // Angaben geändert: gleich hier neu schätzen, nicht erst hochscrollen
+      const b = el("button", "btn primary bk-est", "Mit diesen Angaben schätzen");
+      b.type = "button";
+      b.addEventListener("click", () => { startEstimate(false); $("value").scrollIntoView({block: "center", behavior: "smooth"}); });
+      box.append(b);
+    }
+    return box;
+  }
+
+  function marketBox(m) {
+    const box = add(el("div", "bk-market"), el("h3", "", "Angebote bei eBay"));
+    if (m.by === "titel") box.append(el("p", "bk-small", "Zur ISBN gibt es kaum etwas – hier Angebote zu Titel und Autor, auch andere Ausgaben."));
+    if (m.err) return add(box, el("p", "bk-err", m.err));
+    const g = m.groups || {}, line = (label, q) => q && q.n ? el("p", "bk-mline",
+      label + ": " + q.n + " · " + range(q.lo, q.hi) + (q.n > 2 ? " · meist " + range(q.q1, q.q3) : "")) : null;
+    if (!m.items.length) add(box, el("p", "empty", "Gerade keine passenden Angebote."));
+    add(box, line("Ohne Besonderheit", g.normal), line("Mit „Erstausgabe“ im Titel", g.erst), line("Signiert", g.sign));
+    if (m.lots) box.append(el("p", "bk-small", m.lots + " Pakete, Hörbücher u. Ä. nicht mitgezählt."));
+    if (m.items.length) {
+      const ul = el("ul", "bk-offers");
+      for (const it of m.items.slice(0, 8)) {
+        const tags = it.tags.map(t => ({erst: "Erstausgabe", sign: "signiert"})[t]).join(", ");
+        const a = link(it.url || m.search, "bk-offer",
+          add(el("span", "txt"), el("b", "", it.title), el("small", "", [it.condition, it.auction ? "Auktion" : "", tags].filter(Boolean).join(" · "))),
+          el("span", "bk-op", money(it.price) + " €"));
+        ul.append(add(el("li"), a));
+      }
+      box.append(ul);
+    }
+    return box;
+  }
+
+  function linksBox(list) {
+    const box = add(el("div", "bk-links"), el("h3", "", "Selbst nachsehen"));
+    const grid = el("div", "bk-lgrid");
+    for (const l of list) grid.append(link(l.url, "bk-link", add(el("span", "txt"), el("b", "", l.name), el("small", "", l.note)), ic("external")));
+    return add(box, grid);
+  }
+
+  function render(d) {
+    const r = $("result");
+    r.textContent = "";
+    r.hidden = false;
+    if (!d.book) {
+      add(r, add(el("div", "bk-head"), add(el("div", "bk-cover"), ic("book")),
+        add(el("div", "bk-title"), el("b", "", "Nicht gefunden"), el("small", "", d.isbn ? "ISBN " + d.isbn : ""),
+            el("small", "", "Weder die Nationalbibliothek noch Open Library kennen diese ISBN. Bei den Händlern unten nachsehen."))));
+      r.append(linksBox(d.links));
+      return;
+    }
+    const b = d.book;
+    const meta = [b.publisher, b.year, b.binding, b.pages].filter(Boolean).join(" · ");
+    add(r, add(el("div", "bk-head"), cover(b),
+      add(el("div", "bk-title"), el("b", "", b.title), el("span", "", b.subtitle), el("small", "", b.author), el("small", "", meta),
+          el("small", "bk-isbn", b.isbn ? "ISBN " + b.isbn : "ohne ISBN"))));
+    add(r, valueBox(d), editionBox(d), exBox(d));
+    if (d.market) r.append(marketBox(d.market));
+    r.append(linksBox(d.links));
+    if (d.notes && d.notes.length) r.append(el("p", "bk-small", "Hinweis: " + d.notes.join(" · ")));
+  }
+
+  function refreshValue() {
+    const old = $("value");
+    if (old && cur) old.replaceWith(valueBox(cur));
+    const marks = document.querySelector(".bk-ed");
+    if (marks && cur && cur.book) marks.replaceWith(editionBox(cur));
+  }
+
+  // --- Abfragen ----------------------------------------------------------------------------------
+  async function lookup(isbn, withEx, quiet) {
+    msg("");
+    if (!quiet) {
+      const r = $("result");
+      r.hidden = false;
+      r.textContent = "";
+      add(r, add(el("p", "bk-wait"), el("span", "bk-spin"), document.createTextNode("Suche bei Nationalbibliothek" + (EBAY ? " und eBay" : "") + " …")));
+    }
+    const sent = withEx || ex;
+    const d = await call(URL_LOOKUP, {ref: isbn, ex: sent});
+    if (d.error) {
+      if (!quiet) $("result").hidden = !d.links;
+      msg(d.error);
+      if (d.links && !quiet) render({isbn: /^dnb:/.test(isbn) ? "" : isbn, book: null, links: d.links});
+      return;
+    }
+    if (quiet && JSON.stringify(sent) !== JSON.stringify(ex)) return;        // inzwischen weiter getippt
+    const keepEst = cur && cur.ref === d.ref ? cur : null;
+    ex = d.ex;
+    cur = d;
+    cur._running = d.running;
+    cur._stale = !d.est && !!keepEst && !!(keepEst.est || keepEst._stale);
+    if (d.isbn) $("isbn").value = d.isbn;
+    $("hint").hidden = true;
+    if (quiet) {
+      const scroll = scrollY;
+      render(d);
+      scrollTo(0, scroll);
+    } else {
+      render(d);
+      $("result").scrollIntoView({block: "start", behavior: "smooth"});
+    }
+    showHistory(d.history);
+    try { history.replaceState(null, "", "?ref=" + encodeURIComponent(d.ref)); } catch (e) { /* egal */ }
+    if (d.running) follow(d.key, d.ref);
+    else if (d.book && KI && !d.est && !quiet) startEstimate(false);
+  }
+
+  async function startEstimate(force) {
+    if (!cur || !cur.book) return;
+    const isbn = cur.ref;
+    cur._running = true; cur._estError = "";
+    refreshValue();
+    const d = await call(URL_EST, {ref: isbn, ex, force});
+    if (d.history) showHistory(d.history);
+    if (d.state === "running") return follow(d.key, isbn);
+    finish(d, isbn);
+  }
+
+  async function follow(key, isbn) {
+    const mine = ++estSeq;
+    for (let i = 0; i < 90; i++) {                       // höchstens 3 Minuten
+      await sleep(2000);
+      if (mine !== estSeq || !cur || cur.ref !== isbn) return;
+      const d = await call(URL_STATUS + "?key=" + encodeURIComponent(key));
+      if (d.state === "running") continue;
+      if (mine !== estSeq || !cur || cur.ref !== isbn) return;
+      if (d.history) showHistory(d.history);
+      return finish(d, isbn);
+    }
+    finish({error: "Die KI antwortet nicht – später noch einmal versuchen."}, isbn);
+  }
+
+  function finish(d, isbn) {
+    if (!cur || cur.ref !== isbn) return;
+    cur._running = false;
+    if (d.est) { cur.est = d.est; cur._stale = false; cur._estError = ""; }
+    else cur._estError = d.error || "Schätzen ging nicht.";
+    refreshValue();
+  }
+
+  // --- Verlauf ---------------------------------------------------------------------------------------
+  function showHistory(h) {
+    if (!h) return;
+    const ul = $("hist-list");
+    ul.textContent = "";
+    for (const it of h.items) {
+      const row = el("li");
+      const b = el("button", "bk-hrow");
+      b.type = "button";
+      add(b, add(el("span", "txt"), el("b", "", it.title), el("small", "", [it.author, it.year].filter(Boolean).join(" · "))),
+          el("span", "bk-hv" + (it.value ? "" : " none"), it.value ? range(it.value.lo, it.value.hi) : "–"));
+      b.addEventListener("click", () => { ex = Object.assign(freshEx(), it.ex || {}); lookup(it.ref, ex); });
+      const x = el("button", "ibtn sm bk-hx");
+      x.type = "button";
+      x.setAttribute("aria-label", "„" + it.title + "“ aus der Liste nehmen");
+      x.append(ic("x"));
+      x.addEventListener("click", async () => {
+        if (!confirm("„" + it.title + "“ aus der Liste nehmen?")) return;
+        const d = await call(URL_FORGET, {ref: it.ref});
+        if (d.error) msg(d.error); else showHistory(d.history);
+      });
+      ul.append(add(row, b, x));
+    }
+    $("hist-empty").hidden = h.items.length > 0;
+    $("hist-sum").textContent = h.valued ? "zusammen ca. " + money(h.total) + " €" : "";
+    $("hist-sum").title = "geschätzter Erlös beim Weiterverkaufen";
+  }
+
+  // --- Suche -------------------------------------------------------------------------------------------
+  const valid = raw => {
+    const s = raw.replace(/[^0-9Xx]/g, "").toUpperCase();
+    return s.length === 10 || s.length === 13 ? s : "";
+  };
+  $("search").addEventListener("submit", e => {
+    e.preventDefault();
+    const raw = $("isbn").value.trim();
+    $("isbn").blur();
+    if (/^[\d\s-]*[\dXx]$/.test(raw)) {                    // nur Ziffern: ISBN
+      const s = valid(raw);
+      if (!s) return msg("Eine ISBN hat 10 oder 13 Ziffern (die letzte kann ein X sein).");
+      ex = freshEx();
+      return lookup(s, ex);
+    }
+    findTitle(raw, false);
+  });
+
+  // --- Suche nach Titel und Autor: Trefferliste, dann die eigene Ausgabe antippen ----------------------
+  async function findTitle(q, oldest) {
+    msg("");
+    const r = $("result");
+    r.hidden = false;
+    r.textContent = "";
+    add(r, add(el("p", "bk-wait"), el("span", "bk-spin"), document.createTextNode("Suche „" + q + "“ …")));
+    const d = await call(URL_SEARCH, {q, oldest});
+    if (d.error) { r.hidden = true; return msg(d.error); }
+    if (d.ref) { ex = freshEx(); return lookup(d.ref, ex); }  // war doch eine ISBN
+    cur = null;
+    $("hint").hidden = true;
+    r.textContent = "";
+    const head = add(el("div", "bk-shead"), el("h3", "", d.results.length ? "Welche Ausgabe hast du?" : "Nichts gefunden"));
+    const sort = el("button", "bk-chip bk-sort", oldest ? "Neueste zuerst" : "Älteste zuerst");
+    sort.type = "button";
+    sort.addEventListener("click", () => findTitle(q, !oldest));
+    if (d.results.length) head.append(sort);
+    r.append(head);
+    if (!d.results.length) {
+      r.append(el("p", "bk-small", "Andere Schreibweise versuchen, weniger Wörter oder nur Nachname und ein Wort aus dem Titel."));
+      return;
+    }
+    r.append(el("p", "bk-small", (d.total > d.results.length ? d.total + " Treffer, die " + d.results.length + (oldest ? " ältesten" : " neuesten") +
+      " stehen hier – eine Jahreszahl oder der Verlag grenzt ein. " : "") +
+      (d.source === "ol" ? "Aus Open Library – für die genaue Ausgabe besser die ISBN nehmen." : "Jahr und Verlag stehen im Impressum.")));
+    const ul = el("ul", "bk-hits");
+    for (const x of d.results) {
+      const b = el("button", "bk-hit");
+      b.type = "button";
+      add(b, add(el("span", "txt"), el("b", "", x.title + (x.subtitle ? " – " + x.subtitle : "")), el("small", "", x.author),
+                 el("small", "", [x.publisher, x.year, x.binding, x.edition, x.license ? "Lizenzausgabe" : ""].filter(Boolean).join(" · "))),
+          el("span", "bk-hy", x.isbn ? "" : "ohne ISBN"));
+      b.addEventListener("click", () => { ex = freshEx(); lookup(x.ref, ex); });
+      ul.append(add(el("li"), b));
+    }
+    r.append(ul);
+    r.scrollIntoView({block: "start", behavior: "smooth"});
+  }
+
+  // --- Scannen ---------------------------------------------------------------------------------------
+  let stream = null, timer = 0, last = "";
+  const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d", {willReadFrequently: true});
+  const detector = IsbnScan.detector();
+
+  function found(code) {
+    stopCam();
+    if (!/^97[89]\d{10}$/.test(code)) return msg("Das ist kein Buch-Strichcode (" + code + "). Die ISBN steht meist klein über dem Strichcode.");
+    if (navigator.vibrate) navigator.vibrate(40);
+    $("isbn").value = code;
+    ex = freshEx();
+    lookup(code, ex);
+  }
+
+  async function openCam() {
+    msg("");
+    $("cam").hidden = false;
+    document.body.classList.add("view-open");
+    $("cam-text").textContent = "Strichcode quer in den Rahmen halten, etwa eine Handbreit Abstand.";
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({audio: false,
+        video: {facingMode: {ideal: "environment"}, width: {ideal: 1920}, height: {ideal: 1080}}});
+    } catch (e) {
+      $("cam-text").textContent = "Die Kamera ist nicht freigegeben. Erlauben oder lieber ein Foto machen.";
+      return;
+    }
+    const v = $("video");
+    v.srcObject = stream;
+    try { await v.play(); } catch (e) { /* autoplay */ }
+    last = "";
+    tick();
+  }
+
+  async function tick() {
+    if (!stream) return;
+    const v = $("video");
+    if (v.readyState >= 2 && v.videoWidth) {
+      let code = null, sure = false;
+      if (detector) {                                     // eingebauter Leser (Chrome/Android), falls vorhanden
+        try { const got = await detector.detect(v); code = got.length ? got[0].rawValue : null; } catch (e) { code = null; }
+        sure = !!code;
+      }
+      if (!code) {
+        // eigener Leser: Mitte des Bildes (dort ist der Rahmen), höchstens 1280 Pixel breit; zählt erst beim zweiten Treffer
+        const sw = v.videoWidth * .9, sh = v.videoHeight * .5, scale = Math.min(1, 1280 / sw);
+        canvas.width = Math.round(sw * scale); canvas.height = Math.round(sh * scale);
+        ctx.drawImage(v, (v.videoWidth - sw) / 2, (v.videoHeight - sh) / 2, sw, sh, 0, 0, canvas.width, canvas.height);
+        code = IsbnScan.decodeImage(ctx.getImageData(0, 0, canvas.width, canvas.height), {rows: 14, cols: 0, from: .15});
+      }
+      if (code && (sure || code === last)) return found(code);
+      last = code || last;
+    }
+    timer = setTimeout(tick, 120);
+  }
+
+  function stopCam() {
+    clearTimeout(timer);
+    if (stream) for (const t of stream.getTracks()) t.stop();
+    stream = null;
+    $("video").srcObject = null;
+    $("cam").hidden = true;
+    document.body.classList.remove("view-open");
+  }
+
+  $("scan-btn").addEventListener("click", () => {
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.isSecureContext) openCam();
+    else $("photo").click();                              // ohne HTTPS gibt es keine Live-Kamera, ein Foto geht immer
+  });
+  $("cam-close").addEventListener("click", stopCam);
+  $("cam-photo").addEventListener("click", () => { stopCam(); $("photo").click(); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && stream) stopCam(); });
+
+  $("photo").addEventListener("change", async () => {
+    const file = $("photo").files[0];
+    $("photo").value = "";
+    if (!file) return;
+    msg("");
+    let bmp;
+    try { bmp = await createImageBitmap(file); } catch (e) { return msg("Das Foto lässt sich nicht öffnen."); }
+    let code = null;
+    if (detector) {
+      try { const got = await detector.detect(bmp); code = got.length ? got[0].rawValue : null; } catch (e) { code = null; }
+    }
+    if (!code) {
+      for (const size of [1600, 1000, 2400]) {               // je nach Abstand passt eine andere Auflösung besser
+        const scale = Math.min(1, size / Math.max(bmp.width, bmp.height));
+        canvas.width = Math.round(bmp.width * scale); canvas.height = Math.round(bmp.height * scale);
+        ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+        code = IsbnScan.decodeImage(ctx.getImageData(0, 0, canvas.width, canvas.height), {rows: 40, cols: 30});
+        if (code) break;
+      }
+    }
+    if (code) found(code);
+    else msg("Kein Strichcode erkannt. Näher ran, gerade und scharf fotografieren – oder die ISBN eintippen.");
+  });
+
+  // --- Start -------------------------------------------------------------------------------------------
+  showHistory({{ history | tojson }});
+  const start = {{ ref | tojson }};
+  if (start) lookup(start, ex);
+})();
+</script>
+</body>
+</html>

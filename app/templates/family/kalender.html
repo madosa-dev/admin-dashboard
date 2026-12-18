@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="de" data-mode="{{ 'dark' if fam_mode == 'dark' else 'light' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  {% with mode = fam_mode, colors = fam_theme_colors %}{% include "_mode.html" %}{% endwith %}
+  <title>Kalender · Zuhause</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📅</text></svg>">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='family-icon.png') }}?v={{ version }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ version }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='family.css') }}?v={{ version }}">
+</head>
+<body class="family cal-page theme-{{ fam_theme }}">
+{% from "family/_icons.html" import icon %}
+{% from "family/_month.html" import month_grid %}
+{% import "family/_handover.html" as ho %}
+{% import "family/_event.html" as ev %}
+{% set wdl = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'] %}
+<header class="cal-head">
+  <a class="ibtn" href="{{ url_for('family.index') }}" aria-label="Zurück zur Startseite">{{ icon('home') }}</a>
+  <div class="month-head">
+    <a class="ibtn" href="{{ url_for('family.month', m=prev_m) }}" aria-label="Voriger Monat">{{ icon('left') }}</a>
+    <h1>{{ title }}</h1>
+    <a class="ibtn" href="{{ url_for('family.month', m=next_m) }}" aria-label="Nächster Monat">{{ icon('right') }}</a>
+    {% if not is_current %}<a class="btn small" href="{{ url_for('family.month') }}">Heute</a>{% endif %}
+  </div>
+  <ul class="cal-legend" aria-label="Legende">
+    {% for c in children %}<li><i class="lg" style="background: {{ (plan | selectattr('who', 'equalto', c) | first).color }}"></i>{{ c }} in der Kita</li>{% endfor %}
+    <li><i class="lg kita"></i>Kita zu</li>
+    <li><i class="lg public"></i>Feiertag</li>
+    <li><i class="lg school"></i>Schulferien</li>
+  </ul>
+</header>
+
+<main class="cal-main">
+  {{ month_grid(weeks, weekdays, weeks_n, title, selected) }}
+
+  <aside class="cal-side">
+    {% with messages = get_flashed_messages(with_categories=true) %}{% for cat, msg in messages %}<div class="flash {{ cat }}">{{ msg }}</div>{% endfor %}{% endwith %}
+    {% for e in errors %}<p class="error-text small">{{ e }}</p>{% endfor %}
+
+    {% for week in weeks %}{% for d in week %}
+    <section class="tile cal-detail" data-detail="{{ d.date.isoformat() }}" {{ 'hidden' if d.date.isoformat() != selected }}>
+      <h2><span class="wd-{{ d.date.weekday() }}">{{ ['Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag','Sonntag'][d.date.weekday()] }}</span><span class="sep">, </span>{{ d.date.strftime('%d.%m.%Y') }}</h2>
+      {% for k in d.kita %}<p class="cal-note kita"><b>Kita geschlossen</b>{% if k.label and k.label != 'Kita geschlossen' %}<span>{{ k.label }}</span>{% endif %}{% if k.who %}<span>nur {{ k.who }}</span>{% endif %}</p>{% endfor %}
+      {% for h in d.public %}<p class="cal-note public"><b>Feiertag</b><span>{{ h }}</span></p>{% endfor %}
+      {% for h in d.school %}<p class="cal-note school"><b>Schulferien</b><span>{{ h }}</span></p>{% endfor %}
+      {% for a in d.att %}<p class="cal-note kidnote" style="--kid: {{ a.color }}"><b>{{ a.who }}</b><span>in der Kita{% if a.bring or a.pick %} · {{ a.bring or '?' }}–{{ a.pick or '?' }} Uhr{% endif %}</span></p>{% endfor %}
+      {% if d.handover %}{{ ho.row(d.date, d.handover) }}{% endif %}
+      {% for e in d.events %}
+      <div class="agenda-row">
+        <span class="agenda-time">{{ e.time or ('bis ' ~ e.end if e.end else 'ganzt.') }}</span>
+        <span class="agenda-what"><i style="background: {{ e.color or 'var(--muted)' }}"></i><b>{{ e.title }}</b></span>
+        <span class="agenda-more">
+          {% if e.time and e.end %}<span>{{ icon('clock') }}{{ e.time }}–{{ e.end }} Uhr</span>{% endif %}
+          {% if e.where %}<span>{{ icon('place') }}{{ e.where }}</span>{% endif %}
+          {% if e.cal %}<span>{{ icon('calendar') }}{{ e.cal }}</span>{% endif %}
+          {% if e.uid %}<button type="button" class="text-btn ev-del" data-cal="{{ e.cal_i }}" data-uid="{{ e.uid }}" data-title="{{ e.title }}">Termin löschen</button>{% endif %}
+        </span>
+      </div>
+      {% else %}{% if not (d.kita or d.public or d.school or d.att) %}<p class="empty">Nichts eingetragen.</p>{% endif %}{% endfor %}
+      {% if event_cal %}<button type="button" class="btn small cal-mark" data-ev-open data-date="{{ d.date.isoformat() }}">Termin an diesem Tag anlegen</button>{% endif %}
+      <button type="button" class="btn small cal-mark" data-from="{{ d.date.isoformat() }}">Kita-Schließtag ab diesem Tag eintragen</button>
+    </section>
+    {% endfor %}{% endfor %}
+
+    <details class="tile cal-box" id="plan" {{ 'open' if not plan }}>
+      <summary>Kita-Tage der Kinder{% if plan %} <span class="count">{{ plan | length }}</span>{% endif %}</summary>
+      {% if plan %}
+      <ul class="kita-list">
+        {% for p in plan | sort(attribute='who') %}
+        <li>
+          <span><span class="kid" style="--kid: {{ p.color }}">{{ p.who }}</span>
+            {% for x in p.days %}{{ wdl[x] }}{{ ', ' if not loop.last }}{% endfor %}{% if p.bring or p.pick %} · {{ p.bring or '?' }}–{{ p.pick or '?' }}{% endif %}
+            <small>ab {{ p['from'][8:10] }}.{{ p['from'][5:7] }}.{{ p['from'][:4] }}{% if p.to %} bis {{ p.to[8:10] }}.{{ p.to[5:7] }}.{{ p.to[:4] }}{% endif %}</small></span>
+          <span class="row-actions">
+            <button type="button" class="ibtn plan-edit" aria-label="Kita-Tage von {{ p.who }} ändern" data-plan="{{ p | tojson | forceescape }}">{{ icon('pencil') }}</button>
+            <form method="post" action="{{ url_for('family.kita_plan_save') }}" data-confirm="Kita-Tage von {{ p.who }} löschen?"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <input type="hidden" name="act" value="delete"><input type="hidden" name="id" value="{{ p.id }}"><input type="hidden" name="m" value="{{ this_m }}">
+              <button class="ibtn" aria-label="Kita-Tage von {{ p.who }} löschen">{{ icon('bin') }}</button></form>
+          </span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      <form method="post" action="{{ url_for('family.kita_plan_save') }}" class="kita-form" id="plan-form">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="m" value="{{ this_m }}">
+        <input type="hidden" name="id" id="plan-id">
+        <label class="wide">Kind
+          {% if members %}<select name="who" id="plan-who" required>{% for m in members %}<option>{{ m }}</option>{% endfor %}</select>
+          {% else %}<input name="who" id="plan-who" required placeholder="Name" maxlength="30">{% endif %}</label>
+        <fieldset class="wide weekday-pick"><legend>Wochentage</legend>
+          {% for w in wdl %}<label class="wd wd-{{ loop.index0 }}"><input type="checkbox" name="day" value="{{ loop.index0 }}" {{ 'checked' if loop.index0 < 5 }}><span>{{ w }}</span></label>{% endfor %}
+        </fieldset>
+        <label>Ab <input type="date" name="from" id="plan-from" required value="{{ today.isoformat() }}"></label>
+        <label>Bis (optional) <input type="date" name="to" id="plan-to"></label>
+        <label>Bringen <input type="time" name="bring" id="plan-bring"></label>
+        <label>Abholen <input type="time" name="pick" id="plan-pick"></label>
+        <button class="btn primary wide" id="plan-submit">Kita-Tage speichern</button>
+      </form>
+      <p class="cal-hint">Die Tage wiederholen sich jede Woche. An Feiertagen und Schließtagen entfallen sie automatisch.
+        {% if not members %}Tipp: Unter Familie → Einrichten die Familienmitglieder eintragen, dann gibt es hier eine Auswahl.{% endif %}</p>
+    </details>
+
+    <details class="tile cal-box" id="handover">
+      <summary>Bringen &amp; Abholen</summary>
+      <form method="post" action="{{ url_for('family.handover_week') }}" class="ho-week">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="m" value="{{ this_m }}">
+        <label class="ho-people">Wer bringt und holt (mit Komma getrennt)
+          <input name="people" value="{{ people | join(', ') }}" placeholder="Mama, Papa, Oma" autocomplete="off" autocapitalize="words"></label>
+        <div class="ho-grid" role="group" aria-label="Üblicher Wochenplan">
+          <span></span><span class="ho-col">bringt</span><span class="ho-col">holt</span>
+          {% for wd in range(5) %}
+          <span class="ho-wd wd-{{ wd }}">{{ wdl[wd] }}</span>
+          {% for role in ['bring', 'pick'] %}
+          <select name="{{ role }}_{{ wd }}" aria-label="{{ wdl[wd] }}: wer {{ 'bringt' if role == 'bring' else 'holt' }}">
+            <option value="">offen</option>
+            {% for p in people %}<option {{ 'selected' if (handover_week.get(wd | string) or {}).get(role) == p }}>{{ p }}</option>{% endfor %}
+          </select>
+          {% endfor %}
+          {% endfor %}
+        </div>
+        <button class="btn primary">Wochenplan speichern</button>
+      </form>
+      <p class="cal-hint">Gilt für jede Woche. Einzelne Tage änderst du durch Antippen von „bringt“ oder „holt“ am Tag selbst,
+        hier oder auf der Startseite. Neue Namen erst oben eintragen und speichern, dann stehen sie zur Auswahl.</p>
+    </details>
+
+    <details class="tile cal-box" id="kita">
+      {% set upcoming = kita_list | selectattr('to', 'ge', today.isoformat()) | list %}
+      <summary>Kita-Schließtage{% if upcoming %} <span class="count">{{ upcoming | length }}</span>{% endif %}</summary>
+      {% if upcoming %}
+      <ul class="kita-list">
+        {% for k in upcoming %}
+        <li><span><b>{{ k['from'][8:10] }}.{{ k['from'][5:7] }}.{% if k.to != k['from'] %}–{{ k.to[8:10] }}.{{ k.to[5:7] }}.{% endif %}</b> {{ k.label }}{% if k.who %} <span class="kid" style="--kid: var(--muted)">{{ k.who }}</span>{% endif %}</span>
+          <form method="post" action="{{ url_for('family.kita_save') }}" data-confirm="Diesen Schließtag löschen?"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="act" value="delete"><input type="hidden" name="id" value="{{ k.id }}"><input type="hidden" name="m" value="{{ this_m }}">
+            <button class="ibtn" aria-label="Schließtag löschen">{{ icon('bin') }}</button></form></li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      <form method="post" action="{{ url_for('family.kita_save') }}" class="kita-form">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="m" value="{{ this_m }}">
+        <label>Von <input type="date" name="from" id="kita-from" required></label>
+        <label>Bis <input type="date" name="to" id="kita-to"></label>
+        <label class="wide">Grund <input name="label" placeholder="z. B. Teamtag, Sommerschließzeit" maxlength="60"></label>
+        {% if members %}<label class="wide">Für <select name="who"><option value="">alle Kinder</option>{% for m in members %}<option>{{ m }}</option>{% endfor %}</select></label>{% endif %}
+        <button class="btn primary wide">Schließtag eintragen</button>
+      </form>
+      <p class="cal-hint">„Bis“ leer lassen für einen einzelnen Tag. Feiertage und Schulferien ({{ region }}) kommen automatisch.</p>
+    </details>
+  </aside>
+</main>
+
+{{ ho.script(people) }}
+{{ ev.sheet(event_cal) }}
+{{ ev.script() }}
+<script>
+  document.addEventListener("submit", e => { const m = e.target.dataset.confirm; if (m && !confirm(m)) e.preventDefault(); });
+  const days = document.querySelectorAll(".cal-day"), details = document.querySelectorAll(".cal-detail");
+  const side = document.querySelector(".cal-side");
+  const pick = iso => {
+    days.forEach(d => d.classList.toggle("sel", d.dataset.day === iso));
+    details.forEach(s => (s.hidden = s.dataset.detail !== iso));
+    side.scrollTo({top: 0, behavior: "smooth"});
+  };
+  days.forEach(d => d.addEventListener("click", () => {
+    pick(d.dataset.day);
+    if (window.matchMedia("(max-width: 640px)").matches) document.querySelector(`[data-detail="${d.dataset.day}"]`).scrollIntoView({behavior: "smooth", block: "start"});
+  }));
+
+  // So viele Termine je Tag zeigen, wie hineinpassen – der Rest als „+n“
+  const fitCells = () => days.forEach(cell => {
+    const list = cell.querySelector(".cal-evs"), more = cell.querySelector(".cal-more");
+    const items = [...list.querySelectorAll(".cal-ev")];
+    items.forEach(i => (i.hidden = false)); more.hidden = true;
+    let hidden = 0;
+    while (cell.scrollHeight > cell.clientHeight + 1 && hidden < items.length) {
+      items[items.length - 1 - hidden].hidden = true; hidden++;
+      more.textContent = "+" + hidden; more.hidden = false;
+    }
+  });
+  let ft; const refit = () => { clearTimeout(ft); ft = setTimeout(fitCells, 60); };
+  window.addEventListener("resize", refit); document.fonts && document.fonts.ready.then(fitCells); fitCells();
+
+  // Schließtag ab angetipptem Tag
+  document.querySelectorAll(".cal-mark").forEach(b => b.addEventListener("click", () => {
+    const box = document.getElementById("kita"); box.open = true;
+    document.getElementById("kita-from").value = b.dataset.from;
+    document.getElementById("kita-to").value = "";
+    box.scrollIntoView({behavior: "smooth", block: "start"});
+  }));
+  // Kita-Tage ändern: Formular mit dem Eintrag füllen
+  document.querySelectorAll(".plan-edit").forEach(b => b.addEventListener("click", () => {
+    const p = JSON.parse(b.dataset.plan), f = document.getElementById("plan-form");
+    document.getElementById("plan-id").value = p.id;
+    document.getElementById("plan-who").value = p.who;
+    f.querySelectorAll('input[name="day"]').forEach(c => (c.checked = p.days.includes(+c.value)));
+    document.getElementById("plan-from").value = p.from; document.getElementById("plan-to").value = p.to || "";
+    document.getElementById("plan-bring").value = p.bring || ""; document.getElementById("plan-pick").value = p.pick || "";
+    document.getElementById("plan-submit").textContent = "Änderung speichern";
+    f.scrollIntoView({behavior: "smooth", block: "center"});
+  }));
+  if (["#plan", "#kita", "#handover"].includes(location.hash)) { const b = document.querySelector(location.hash); b.open = true; b.scrollIntoView(); }
+
+  // Wischen für Monatswechsel (Tablet)
+  let x0 = null;
+  const grid = document.querySelector(".cal-grid");
+  grid.addEventListener("touchstart", e => (x0 = e.touches[0].clientX), {passive: true});
+  grid.addEventListener("touchend", e => {
+    if (x0 === null) return;
+    const dx = e.changedTouches[0].clientX - x0; x0 = null;
+    if (Math.abs(dx) > 80) location.href = dx < 0 ? "{{ url_for('family.month', m=next_m) }}" : "{{ url_for('family.month', m=prev_m) }}";
+  });
+</script>
+</body>
+</html>

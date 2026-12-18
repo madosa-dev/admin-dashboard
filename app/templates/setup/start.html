@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% from "setup/_wizard.html" import progress %}
+{% from "_ui.html" import ico %}
+{% block title %}Einrichten · Admin-Dashboard{% endblock %}
+{% block main_class %}container wiz{% endblock %}
+{% block content %}
+{{ progress(wiz) }}
+<h1>Willkommen</h1>
+<p class="wiz-about">Das Dashboard ist installiert und noch leer. Auf den nächsten Seiten stellt sich jedes Tool kurz vor:
+   was es bringt und was es dafür braucht. Du entscheidest je Seite, ob du es haben möchtest.</p>
+
+<section class="card">
+  <h2>So läuft es ab</h2>
+  <ul class="wiz-list">
+    <li>{{ ico('check') }}<span><b>Eine Seite je Tool.</b> Einschalten oder überspringen – nichts davon ist endgültig.</span></li>
+    <li>{{ ico('check') }}<span><b>Zugangsdaten nur, wo nötig.</b> Braucht ein Tool z. B. Proxmox oder Home Assistant, fragt die Seite
+        gleich danach und prüft die Verbindung. Sie bleiben im Container.</span></li>
+    <li>{{ ico('check') }}<span><b>Später geht immer.</b> Unter <em>Einstellungen → Tools</em> schaltest du jederzeit weitere Tools ein
+        oder wieder aus. Ausgeschaltete Tools behalten ihre Daten.</span></li>
+  </ul>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2>Dein Passwort</h2>
+    {% if initial %}<span class="tag warn-tag">noch das Startpasswort</span>{% else %}<span class="tag add">gesetzt</span>{% endif %}
+  </div>
+  <p class="small muted">{% if initial %}Du bist mit dem zufälligen Startpasswort der Installation angemeldet. Setz jetzt dein eigenes –
+     danach gilt das Startpasswort nicht mehr.{% else %}Hier kannst du das Passwort für die Verwaltung ändern.{% endif %}
+     Die Familie bekommt später ein eigenes Passwort und sieht damit nur ihre Seiten.</p>
+  <form method="post" action="{{ url_for('setup.password') }}" class="stack">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    {% if not initial %}<label>Aktuelles Passwort <input type="password" name="current" autocomplete="current-password" required></label>{% endif %}
+    <div class="row">
+      <label class="grow">Neues Passwort <input type="password" name="password" autocomplete="new-password" minlength="8" placeholder="mind. 8 Zeichen" required></label>
+      <label class="grow">Wiederholen <input type="password" name="repeat" autocomplete="new-password" minlength="8" required></label>
+    </div>
+    <div class="row"><button class="btn">Passwort setzen</button></div>
+  </form>
+</section>
+
+<div class="wiz-nav">
+  <span></span>
+  <a class="btn primary" href="{{ wiz.next }}">Los geht's{{ ico('chevron') }}</a>
+</div>
+{% endblock %}

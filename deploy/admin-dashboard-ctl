@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Hilfsbefehle im Container.
+set -euo pipefail
+APP_DIR=/opt/admin-dashboard
+DATA_DIR=/var/lib/admin-dashboard
+
+case "${1:-help}" in
+  passwd)
+    runuser -u dashboard -- env DASHBOARD_DATA_DIR="$DATA_DIR" "$APP_DIR/venv/bin/python" "$APP_DIR/manage.py" passwd
+    systemctl restart admin-dashboard ;;
+  status)  systemctl status admin-dashboard --no-pager ;;
+  logs)    journalctl -u admin-dashboard -n "${2:-100}" --no-pager ;;
+  restart) systemctl restart admin-dashboard ;;
+  update)
+    # Neuesten Stand von GitHub holen und installieren. Daten, Passwort und Einstellungen bleiben erhalten.
+    #   admin-dashboard-ctl update [Zweig-oder-Version]     (Standard: main)
+    repo="${DASHBOARD_REPO:-madosa-dev/admin-dashboard}"
+    src="$(mktemp -d)"
+    trap 'rm -rf "$src"' EXIT
+    echo "==> Lade https://github.com/$repo (${2:-main})"
+    curl -fsSL "https://github.com/$repo/archive/${2:-main}.tar.gz" | tar -xz -C "$src" --strip-components=1
+    bash "$src/deploy/install.sh" ;;
+  backup)
+    out="/root/admin-dashboard-backup-$(date +%F).tar.gz"
+    tar -czf "$out" -C / var/lib/admin-dashboard && chmod 600 "$out" && echo "$out" ;;
+  *)
+    echo "admin-dashboard-ctl passwd|status|logs [n]|restart|backup|update [Version]" ;;
+esac

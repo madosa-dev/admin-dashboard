@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="de" data-mode="{{ 'dark' if look.mode == 'dark' else 'light' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Einkaufen">
+  {% with mode = look.mode, colors = look.colors %}{% include "_mode.html" %}{% endwith %}
+  <title>Einkaufen</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛒</text></svg>">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='einkauf-icon.png') }}?v={{ version }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ version }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='family.css') }}?v={{ version }}">
+</head>
+<body class="family shop-page theme-{{ look.theme }}">
+{% from "family/_icons.html" import icon %}
+<header class="shop-head" id="head">
+  {% set fb = none if shop else family_back() %}{% if fb %}<a class="ibtn" href="{{ fb }}" aria-label="Zur Familien-Seite">{{ icon('home') }}</a>{% endif %}
+  <h1>{{ icon('cart') }}<span>Einkaufen</span></h1>
+  <span class="shop-count" id="count" aria-live="polite"></span>
+  <button type="button" class="ibtn" id="me-btn" aria-label="Dein Name" aria-expanded="false">{{ icon('user') }}</button>
+  {% if is_admin() %}<a class="ibtn" href="{{ url_for('einkauf.settings') }}" aria-label="Einrichten">{{ icon('sliders') }}</a>{% endif %}
+</header>
+<form class="shop-me" id="me-form" hidden>
+  <input name="me" placeholder="Dein Name, steht an deinen Haken" maxlength="30" autocomplete="given-name" enterkeyhint="done" aria-label="Dein Name">
+  <button class="ibtn solid" aria-label="Name speichern">{{ icon('check') }}</button>
+</form>
+<p class="shop-note" id="net" role="status" hidden>{{ icon('cloudoff') }}<span>Offline – Haken werden nachgeschickt.</span></p>
+<p class="shop-note" id="hint" role="status" hidden></p>
+
+<main class="shop-main">
+  {% if not view.ready %}
+  <section class="tile shop-tile" id="shopping">
+    <p class="empty">Die Einkaufsliste ist noch nicht eingerichtet.{% if is_admin() %} <a href="{{ url_for('einkauf.settings') }}">Listen auswählen</a>{% endif %}</p>
+  </section>
+  {% else %}
+  <div class="shop-bar" id="store-bar"{{ ' hidden' if not view.sorted }}>
+    <button type="button" class="shop-chip none" id="store-btn" aria-haspopup="dialog">{{ icon('store') }}<span id="store-name">Laden wählen</span>{{ icon('down', 'chev') }}</button>
+  </div>
+  <section class="tile shop-tile" id="shopping" aria-label="Einkaufsliste">
+    <ul class="checklist shop-list" id="open"></ul>
+    <details class="shop-da" id="da-box" hidden>
+      <summary>{{ icon('right') }}<span>Meist da <span id="da-n"></span></span></summary>
+      <ul class="checklist shop-list" id="da"></ul>
+    </details>
+    <p class="empty" id="empty" hidden>Alles da.</p>
+    <div class="shop-done-head" id="done-head" hidden>
+      <h2>Im Wagen <span id="done-n"></span></h2>
+    </div>
+    <ul class="checklist shop-list" id="done"></ul>
+    <button type="button" class="shop-finish" id="finish" hidden>{{ icon('check') }}<span>Einkauf fertig</span></button>
+  </section>
+  {% endif %}
+</main>
+
+{% if view.ready and view.can_add %}
+<form class="shop-add" id="add">
+  <input name="text" placeholder="Milch, 500 g Hack …" autocomplete="off" autocapitalize="sentences" enterkeyhint="send" maxlength="200" aria-label="Neuer Eintrag">
+  <button class="ibtn solid" aria-label="Hinzufügen">{{ icon('plus') }}</button>
+</form>
+{% endif %}
+
+<script>
+// iPhone-Web-App ab iOS 26.1 (WebKit-Bug 301994): oben legt das System eine Milchglas-Leiste über die Seite, die gut 50 pt
+// unter die Statusleiste reicht; unten reserviert es 62 pt, die die Seite nicht erreicht (innerHeight < screen.height) –
+// der Abstand für den Home-Balken käme dann doppelt dazu. Erkannt wird das an dieser Lücke, nicht an der Safe Area:
+// env(safe-area-inset-*) liest beim Laden noch 0 und stimmt erst später (gemessen am iPhone, iOS 27.2).
+// Dann: Kopfzeile unter das Milchglas, Laden-Knopf in die Kopfzeile, unten kein Extra-Abstand.
+(() => {
+  if (navigator.standalone !== true) return;
+  const root = document.documentElement, head = document.getElementById("head"), bar = document.getElementById("store-bar");
+  const home = bar && {parent: bar.parentNode, next: bar.nextSibling};
+  const measure = () => {
+    const p = document.createElement("div");
+    p.style.cssText = "position:fixed;top:0;left:0;width:0;height:100lvh;visibility:hidden;pointer-events:none;"
+                    + "padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)";
+    document.body.append(p);
+    const cs = getComputedStyle(p), px = v => Math.round(parseFloat(v) || 0);
+    const m = {top: px(cs.paddingTop), bottom: px(cs.paddingBottom), lvh: px(cs.height)};
+    p.remove();
+    return m;
+  };
+  const fit = () => {
+    const portrait = innerHeight > innerWidth;
+    const gap = portrait ? Math.round(Math.max(screen.width, screen.height) - innerHeight) : 0;
+    const glass = gap > 20;
+    root.classList.toggle("ios-app", glass);
+    if (bar && glass !== (bar.parentNode === head)) {
+      if (glass) head.insertBefore(bar, document.getElementById("count"));
+      else home.parent.insertBefore(bar, home.next);
+    }
+    return gap;
+  };
+  const first = measure(), gap = fit();
+  addEventListener("resize", fit);
+  // Maße fürs Log: beim Laden und zwei Sekunden später (Safe Area kommt verspätet)
+  window.LAYOUT = new Promise(done => setTimeout(() => {
+    const later = measure();
+    done({...first, gap, top2: later.top, bottom2: later.bottom, sw: screen.width, sh: screen.height, iw: innerWidth,
+          ih: innerHeight, vv: window.visualViewport ? Math.round(visualViewport.height) : 0});
+  }, 2000));
+})();
+</script>
+
+{% if view.ready %}
+<p class="shop-toast" id="toast" role="status" hidden><span id="toast-text"></span><button type="button" class="text-btn" id="toast-undo">Rückgängig</button></p>
+
+<section class="shop-view" id="store-view" role="dialog" aria-modal="true" aria-labelledby="sv-title" hidden>
+  <div class="sv-in">
+    <header class="sv-head">
+      <button type="button" class="ibtn" id="sv-back" aria-label="Zurück">{{ icon('left') }}</button>
+      <h2 id="sv-title">Laden</h2>
+    </header>
+    <div id="sv-pick">
+      <p class="sv-intro">Die Liste folgt dem Weg durch den gewählten Laden. Welcher Laden gilt, stellt jedes Handy selbst ein.</p>
+      <div class="tile"><ul class="sv-list" id="sv-stores" aria-label="Läden"></ul></div>
+      <button type="button" class="sv-new" id="sv-new">{{ icon('plus') }}<span>Neuer Laden</span></button>
+    </div>
+    <form class="sv-edit" id="sv-edit" autocomplete="off" hidden>
+      <label>Name<input name="name" maxlength="30" placeholder="z. B. Rewe Hauptstraße" autocapitalize="words" enterkeyhint="done"></label>
+      <p class="sv-intro">Abteilungen in der Reihenfolge, in der ihr durch den Laden geht. Gilt für alle Handys, die diesen Laden wählen.</p>
+      <div class="tile"><ol class="sv-order" id="sv-order"></ol></div>
+      <div class="sv-actions">
+        <button type="button" class="btn danger" id="sv-del">Löschen</button>
+        <button class="btn primary">Speichern</button>
+      </div>
+    </form>
+  </div>
+</section>
+
+<script>
+(() => {
+  const CSRF = {{ csrf_token() | tojson }}, LIVE = {{ url_for('einkauf.live') | tojson }}, ACT = {{ url_for('einkauf.action') | tojson }};
+  const CHECK = {{ icon('check') | tojson }}, PEN = {{ icon('pencil') | tojson }}, UP = {{ icon('up') | tojson }}, DOWN = {{ icon('down') | tojson }};
+  const POLL = 2500, OUTBOX = "einkauf-outbox", NAME = "einkauf-name", STORE = "einkauf-laden";
+  const CATS = {{ cats | tojson }}, MAX_STORES = {{ max_stores }};
+  const $ = id => document.getElementById(id);
+  const mem = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+  };
+  let server = {{ view | tojson }}, outbox = mem.get(OUTBOX, []), offline = false, sending = false, inflight = null;
+  const cid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const me = () => mem.get(NAME, "");
+
+  // Was angezeigt wird: Stand vom Server plus alles, was dieses Handy noch nicht losgeworden ist
+  const effective = () => {
+    let rows = server.rows.map(r => ({...r}));
+    for (const op of outbox) {
+      if (op.act === "toggle") {
+        const r = rows.find(x => x.id === op.id);
+        if (r) { r.done = op.done; r.who = op.done ? op.who : ""; r.wait = true; }
+      } else if (op.act === "add") {
+        // Komma trennt Einträge, aber nicht zwischen Ziffern („1,5 kg Mehl“) – wie merge.split_parts auf dem Server
+        for (const part of op.text.replace(/(\d),(?=\d)/g, "$1\u0001").split(",").map(t => t.replace(/\u0001/g, ",").trim()).filter(Boolean)) {
+          // „500 g Hack“ → Hack · 500 g, wie es der Server gleich zeigen wird (merge.split_input)
+          const m = part.match(/^(\d+(?:[.,]\d+)?|[½¼¾])\s*(g|kg|ml|l|stk\.?|stück|x|pck\.?|packung(?:en)?|dosen?|becher|bund|flaschen?|el|tl)?\s+(\S.*)$/i);
+          const name = m ? m[3] : part, qty = m ? (m[2] && !/^(stk\.?|stück|x)$/i.test(m[2]) ? m[1] + " " + m[2] : m[1]) : "";
+          if (!rows.some(r => !r.done && r.name.toLowerCase() === name.toLowerCase()))
+            rows.push({id: "tmp-" + op.cid + part, name, qty, done: false, who: "", src: [], wait: true, tmp: true});
+        }
+      } else if (op.act === "hide" || op.act === "finish") {
+        rows = rows.filter(r => !r.done || r.wait);
+      }
+    }
+    return rows;
+  };
+
+  // Läden: Stand vom Server plus noch nicht verschickte Änderungen; der gewählte gilt nur auf diesem Handy
+  const stores = () => {
+    let list = (server.stores || []).map(x => ({...x}));
+    for (const op of outbox) {
+      if (op.act === "store") {
+        const v = {id: op.id, name: op.name, order: op.order}, i = list.findIndex(x => x.id === op.id);
+        if (i < 0) list.push(v); else list[i] = v;
+      } else if (op.act === "store_del") list = list.filter(x => x.id !== op.id);
+    }
+    return list;
+  };
+  const here = () => stores().find(x => x.id === mem.get(STORE, "")) || null;
+  const full = o => [...o.filter(c => CATS.includes(c)), ...CATS.filter(c => !o.includes(c))];
+
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+  const item = r => {
+    const li = el("li", (r.done ? "done" : "") + (r.wait ? " wait" : "")), b = el("button", "check-btn shop-row");
+    b.type = "button"; b.dataset.id = r.id; b.disabled = !!r.tmp; b.setAttribute("aria-pressed", String(r.done));
+    const box = el("span", "box"); box.innerHTML = CHECK;
+    const txt = el("span", "txt"); txt.append(el("b", "", r.name));
+    const sub = [r.qty, ...(r.src || [])].filter(Boolean).join(" · ");
+    if (sub) txt.append(el("small", "", sub));
+    b.append(box, txt);
+    if (r.done && r.who) b.append(el("span", "who", r.who));
+    li.append(b); return li;
+  };
+  let sig = "";
+  const render = () => {
+    const rows = effective(), open = rows.filter(r => !r.done), done = rows.filter(r => r.done);
+    const st = server.sorted ? here() : null;
+    const s = JSON.stringify([rows, st]) + offline + server.hint + server.sorted; if (s === sig) return; sig = s;
+    // Abteilungen (von der KI): Überschrift, sobald sich die Kategorie ändert; „meist da“ zugeklappt darunter
+    let main = open.filter(r => !r.da);
+    const da = open.filter(r => r.da), cats = main.some(r => r.cat);
+    if (st && cats) {    // Weg durch den gewählten Laden; Neues (noch ohne Abteilung) bleibt oben
+      const rank = c => c ? (st.order.indexOf(c) + 1 || 99) : 0;
+      main = main.map((r, i) => [r, i]).sort((a, b) => rank(a[0].cat) - rank(b[0].cat) || a[1] - b[1]).map(x => x[0]);
+    }
+    const nodes = []; let cat = null;
+    for (const r of main) {
+      if (cats && (r.cat || "") !== cat) { cat = r.cat || ""; const h = el("li", "shop-cat", cat || "Neu"); h.setAttribute("role", "presentation"); nodes.push(h); }
+      nodes.push(item(r));
+    }
+    $("open").replaceChildren(...nodes);
+    $("da").replaceChildren(...da.map(item));
+    $("da-box").hidden = !da.length; $("da-n").textContent = "· " + da.length;
+    $("done").replaceChildren(...done.map(item));
+    $("empty").hidden = open.length > 0;
+    $("done-head").hidden = !done.length; $("done-n").textContent = done.length ? "· " + done.length : "";
+    $("finish").hidden = !done.length;
+    $("store-bar").hidden = !server.sorted; $("head").classList.toggle("has-store", !!server.sorted);
+    $("store-name").textContent = st ? st.name : "Laden wählen"; $("store-btn").classList.toggle("none", !st);
+    $("count").textContent = open.length ? open.length + " offen" : "";
+    $("net").hidden = !offline;
+    $("hint").hidden = offline || !server.hint; $("hint").textContent = server.hint || "";
+  };
+
+  const take = d => { if (d && d.rows) { server = d; render(); } };
+  const setOffline = on => { if (offline !== on) { offline = on; sig = ""; render(); } };
+  const save = () => mem.set(OUTBOX, outbox);
+  const drop = op => { outbox = outbox.filter(o => o !== op); save(); };
+
+  // Aktionen nacheinander losschicken; ohne Netz bleiben sie im Speicher des Handys und gehen später raus
+  const pump = async () => {
+    if (sending) return;
+    sending = true;
+    try {
+      while (outbox.length) {
+        const op = inflight = outbox[0];
+        const r = await fetch(ACT, {method: "POST", body: JSON.stringify(op), cache: "no-store",
+          headers: {"Content-Type": "application/json", "Accept": "application/json", "X-CSRF-Token": CSRF}});
+        if (r.redirected || !(r.headers.get("Content-Type") || "").includes("json") && r.ok) { location.reload(); return; }   // abgemeldet
+        if (r.status === 400 && !op.retried) { op.retried = true; save(); location.reload(); return; }   // z. B. neu angemeldet: frisches Formular-Token holen
+        if (r.status === 400 || r.status === 409) { drop(op); sig = ""; render(); continue; }   // abgelehnt: verwerfen
+        if (!r.ok) throw new Error(r.status);
+        const d = await r.json();
+        drop(op);
+        setOffline(false); take(d); sig = ""; render();
+      }
+    } catch (e) { setOffline(true); }
+    inflight = null; sending = false;
+  };
+  const queue = op => {
+    // der letzte Wunsch zählt – nur was schon unterwegs ist, bleibt (sonst ginge der neue verloren)
+    if (op.act === "toggle") outbox = outbox.filter(o => o === inflight || !(o.act === "toggle" && o.id === op.id));
+    outbox.push({cid: cid(), ...op}); save(); render(); pump();
+  };
+
+  // Nur die Versionsnummer abfragen – die ganze Liste kommt nur, wenn sich etwas geändert hat
+  let polling = false;
+  const poll = async () => {
+    if (polling || document.visibilityState !== "visible") return;
+    polling = true;
+    try {
+      const r = await fetch(LIVE + "?v=" + encodeURIComponent(server.v), {cache: "no-store"});
+      if (r.redirected) { location.reload(); return; }
+      if (!r.ok) throw new Error(r.status);
+      setOffline(false); take(await r.json());
+      if (outbox.length) pump();
+    } catch (e) { setOffline(true); }
+    polling = false;
+  };
+  setInterval(poll, POLL);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { poll(); wake(); } });
+  addEventListener("online", () => { poll(); pump(); });
+
+  $("shopping").addEventListener("click", e => {
+    const b = e.target.closest(".shop-row"); if (!b || b.disabled) return;
+    const r = effective().find(x => x.id === b.dataset.id); if (!r) return;
+    queue({act: "toggle", id: r.id, done: !r.done, who: me()});
+  });
+
+  // Einkauf fertig: Abgehaktes ausblenden (in Bring! bleibt es erledigt), kurz rückgängig machbar
+  const toastEl = $("toast"); let toastT = 0, undoFn = null;
+  const toast = (text, undo) => {
+    $("toast-text").textContent = text; undoFn = undo; $("toast-undo").hidden = !undo; toastEl.hidden = false;
+    clearTimeout(toastT); toastT = setTimeout(() => { toastEl.hidden = true; undoFn = null; }, 8000);
+  };
+  $("toast-undo").addEventListener("click", () => { const f = undoFn; toastEl.hidden = true; undoFn = null; if (f) f(); });
+  $("finish").addEventListener("click", () => {
+    const rows = effective(), bought = rows.filter(r => r.done).length, left = rows.length - bought, id = cid();
+    queue({act: "finish", cid: id, who: me(), store: server.sorted ? mem.get(STORE, "") : ""});
+    toast(`Fertig: ${bought} gekauft` + (left ? `, ${left} ${left === 1 ? "bleibt" : "bleiben"} auf der Liste.` : "."), () => {
+      const op = outbox.find(o => o.cid === id);
+      if (op && op !== inflight) { drop(op); sig = ""; render(); }
+      else queue({act: "unfinish", trip: id});
+      wake();
+    });
+    if (lock) lock.release();            // Bildschirm darf wieder ausgehen
+  });
+  const add = $("add");
+  if (add) add.addEventListener("submit", e => {
+    e.preventDefault();
+    const text = add.elements.text.value.trim(); if (!text) return;
+    add.elements.text.value = "";
+    queue({act: "add", text, who: me()});
+  });
+
+  // Name je Handy (steht an den eigenen Haken)
+  const meForm = $("me-form"), meBtn = $("me-btn");
+  meBtn.addEventListener("click", () => {
+    const open = meForm.hidden; meForm.hidden = !open; meBtn.setAttribute("aria-expanded", String(open));
+    if (open) { meForm.elements.me.value = me(); meForm.elements.me.focus(); }
+  });
+  meForm.addEventListener("submit", e => {
+    e.preventDefault(); mem.set(NAME, meForm.elements.me.value.trim().slice(0, 30));
+    meForm.hidden = true; meBtn.setAttribute("aria-expanded", "false"); meBtn.classList.toggle("on", !!me());
+  });
+  meBtn.classList.toggle("on", !!me());
+
+  // Laden wählen und seine Reihenfolge der Abteilungen festlegen (Vollbild-Blatt)
+  const sv = $("store-view"), pick = $("sv-pick"), edit = $("sv-edit");
+  let editing = null;
+  const newId = () => (Math.random().toString(36).slice(2, 10) + "0000").slice(0, 8);
+  const openView = () => { showPick(); sv.hidden = false; document.body.classList.add("view-open"); $("sv-back").focus(); };
+  const closeView = () => { sv.hidden = true; document.body.classList.remove("view-open"); $("store-btn").focus(); };
+  const choice = (id, name, sub, on) => {
+    const li = el("li"), b = el("button", "sv-pick");
+    b.type = "button"; b.dataset.id = id; b.setAttribute("aria-pressed", String(on));
+    const dot = el("span", "sv-dot"); dot.innerHTML = CHECK;
+    const txt = el("span", "txt"); txt.append(el("b", "", name), el("small", "", sub));
+    b.append(dot, txt); li.append(b);
+    if (id) { const e = el("button", "ibtn"); e.type = "button"; e.dataset.edit = id; e.innerHTML = PEN; e.setAttribute("aria-label", name + " bearbeiten"); li.append(e); }
+    return li;
+  };
+  const showPick = () => {
+    editing = null; edit.hidden = true; pick.hidden = false; $("sv-title").textContent = "Laden";
+    const list = stores(), cur = here();
+    $("sv-stores").replaceChildren(choice("", "Ohne Laden", "Übliche Reihenfolge der Abteilungen", !cur),
+      ...list.map(x => choice(x.id, x.name, full(x.order).slice(0, 3).join(" · ") + " …", !!cur && cur.id === x.id)));
+    $("sv-new").hidden = list.length >= MAX_STORES;
+  };
+  const drawOrder = focus => {
+    const ol = $("sv-order"), o = editing.order;
+    ol.replaceChildren(...o.map((c, i) => {
+      const li = el("li"); li.append(el("span", "n", String(i + 1)), el("span", "cat", c));
+      for (const [dir, ic, word] of [[-1, UP, "nach oben"], [1, DOWN, "nach unten"]]) {
+        const b = el("button", "ibtn"); b.type = "button"; b.innerHTML = ic; b.dataset.i = i; b.dataset.dir = dir;
+        b.setAttribute("aria-label", c + " " + word); b.disabled = dir < 0 ? i === 0 : i === o.length - 1;
+        li.append(b);
+      }
+      return li;
+    }));
+    if (focus) {
+      const b = ol.querySelector(`[data-i="${focus[0]}"][data-dir="${focus[1]}"]`);
+      (b && !b.disabled ? b : ol.querySelector(`[data-i="${focus[0]}"]:not(:disabled)`))?.focus();
+    }
+  };
+  const showEdit = st => {
+    editing = {...st, order: full(st.order)}; pick.hidden = true; edit.hidden = false;
+    $("sv-title").textContent = st.isNew ? "Neuer Laden" : st.name;
+    edit.elements.name.value = st.name; $("sv-del").hidden = !!st.isNew;
+    drawOrder(); sv.scrollTop = 0;
+    if (st.isNew) edit.elements.name.focus();
+  };
+  $("store-btn").addEventListener("click", openView);
+  $("sv-back").addEventListener("click", () => editing ? showPick() : closeView());
+  sv.addEventListener("keydown", e => { if (e.key === "Escape") editing ? showPick() : closeView(); });
+  $("sv-stores").addEventListener("click", e => {
+    const ed = e.target.closest("[data-edit]");
+    if (ed) { const st = stores().find(x => x.id === ed.dataset.edit); if (st) showEdit(st); return; }
+    const b = e.target.closest(".sv-pick"); if (!b) return;
+    mem.set(STORE, b.dataset.id); closeView(); sig = ""; render();
+  });
+  $("sv-new").addEventListener("click", () => showEdit({id: newId(), name: "", order: CATS.slice(), isNew: true}));
+  $("sv-order").addEventListener("click", e => {
+    const b = e.target.closest("button[data-i]"); if (!b || b.disabled) return;
+    const i = +b.dataset.i, j = i + +b.dataset.dir, o = editing.order;
+    [o[i], o[j]] = [o[j], o[i]];
+    drawOrder([j, b.dataset.dir]);
+  });
+  edit.addEventListener("submit", e => {
+    e.preventDefault();
+    const name = edit.elements.name.value.replace(/\s+/g, " ").trim().slice(0, 30);
+    if (!name) { edit.elements.name.focus(); return; }
+    queue({act: "store", id: editing.id, name, order: editing.order});
+    mem.set(STORE, editing.id); closeView(); sig = ""; render();
+  });
+  $("sv-del").addEventListener("click", () => {
+    if (!confirm(`Laden „${editing.name}“ löschen? Er fehlt dann auf allen Handys.`)) return;
+    queue({act: "store_del", id: editing.id});
+    if (mem.get(STORE, "") === editing.id) mem.set(STORE, "");
+    showPick(); sig = ""; render();
+  });
+
+  // Bildschirm bleibt an, solange die Liste offen ist (geht nur über HTTPS)
+  let lock = null;
+  const wake = async () => {
+    if (!("wakeLock" in navigator) || lock || document.visibilityState !== "visible") return;
+    try { lock = await navigator.wakeLock.request("screen"); lock.addEventListener("release", () => (lock = null)); } catch (e) {}
+  };
+  wake();
+
+  render(); pump(); poll();
+  // Maße der Web-App einmal ans Dashboard (Log), damit sich die Anpassung oben prüfen lässt
+  if (window.LAYOUT) window.LAYOUT.then(l => fetch(ACT, {method: "POST", body: JSON.stringify({act: "diag", ...l, ua: navigator.userAgent}),
+    headers: {"Content-Type": "application/json", "X-CSRF-Token": CSRF}})).catch(() => {});
+})();
+</script>
+{% endif %}
+</body>
+</html>

@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Bücher einrichten · Admin-Dashboard{% endblock %}
+{% block content %}
+<div class="card-head">
+  <h1>Bücher einrichten</h1>
+  <a class="btn" href="{{ url_for('buecher.index') }}">Zum Tool →</a>
+</div>
+
+<section class="card">
+  <h2>So kommt der Wert zustande</h2>
+  <ul class="small">
+    <li><strong>Suche</strong>: ISBN (auch gescannt) oder Titel und Autor – dann wählt man die eigene Ausgabe aus der Liste, auch alte Bücher ohne ISBN.</li>
+    <li><strong>Ausgabe</strong> (immer, ohne Zugangsdaten): Deutsche Nationalbibliothek, sonst Open Library – Titel, Verlag, Jahr, Einband,
+        Ausgabe-Vermerk, Neupreis und frühere Ausgaben desselben Titels. Daran sieht das Tool, ob die ISBN zur Erstausgabe gehört
+        und ob es eine Lizenz- oder Buchclub-Ausgabe ist.</li>
+    <li><strong>Angebote bei eBay</strong> {% if ebay_ok %}<span class="tag add">eingerichtet</span>{% else %}<span class="tag muted-tag">nicht eingerichtet</span>{% endif %}:
+        aktuelle Angebote zur ISBN, getrennt nach „Erstausgabe“ und „signiert“ im Titel; Pakete und Hörbücher zählen nicht.
+        Schlüssel unter <a href="{{ url_for('settings.index') }}#ebay">Einstellungen → eBay</a>.</li>
+    <li><strong>Schätzung der KI</strong> (unten): bekommt alles oben und die Angaben zum Exemplar (Zustand, 1. Druck, Schutzumschlag,
+        Signatur, Notiz) und schätzt den Erlös beim Weiterverkaufen – privat und beim Ankauf (momox &amp; Co.) – mit Empfehlung, wo es sich
+        lohnt, und woran man den wertvollen Druck erkennt.</li>
+    <li>Immer dabei: Links zu den verkauften Artikeln bei eBay, ZVAB, booklooker, eurobuch und dem Ankaufpreis bei momox.</li>
+  </ul>
+</section>
+
+{% if not ha_ok %}
+<div class="card warn">Für die KI braucht es Home Assistant – unter <a href="{{ url_for('settings.index') }}#homeassistant">Einstellungen</a> eintragen.</div>
+{% else %}
+<form method="post" action="{{ url_for('buecher.save_settings') }}" class="card stack">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <h2>KI-Schätzung</h2>
+  {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+  <p class="small muted">Eine KI-Aufgabe aus Home Assistant (z. B. Claude). Gefragt wird im Hintergrund, nacheinander, höchstens {{ day_max }}-mal am Tag;
+     das Ergebnis bleibt je Buch und Angaben 30 Tage gemerkt. Dabei gehen Buchdaten, die Angaben zum Exemplar und die eBay-Angebote
+     über Home Assistant an den KI-Anbieter. Kann die KI im Web suchen (in Home Assistant bei der KI-Aufgabe einschaltbar), sieht sie
+     sich auch verkaufte Angebote an – das macht die Schätzung genauer.</p>
+  {% if ai %}
+  <label>KI-Aufgabe
+    <select name="ki_entity">
+      <option value="">Aus</option>
+      {% for a in ai %}<option value="{{ a.id }}" {{ 'selected' if current == a.id }}>{{ a.name }} ({{ a.id }})</option>{% endfor %}
+    </select></label>
+  {% if inherited %}<p class="small muted">Noch nicht eingestellt – genutzt wird die KI-Aufgabe vom Einkaufen{% if not current %} (dort ist keine gewählt){% endif %}.</p>{% endif %}
+  {% else %}
+  <p class="small muted">Home Assistant hat keine KI-Aufgabe (ai_task). Einrichten: Einstellungen → Geräte &amp; Dienste → „Anthropic“ hinzufügen,
+     dort „KI-Aufgabe“ anlegen.</p>
+  {% endif %}
+  <p class="small">Heute {{ s.calls.n if s.calls.day == today else 0 }} von {{ day_max }} Schätzungen.</p>
+  <div class="row"><button class="btn primary">Speichern</button></div>
+</form>
+{% endif %}
+
+<section class="card">
+  <div class="card-head"><h2>Verlauf</h2>
+    {% if history['items'] %}
+    <form method="post" action="{{ url_for('buecher.save_settings') }}" data-confirm="Alle {{ history['items'] | length }} geprüften Bücher aus dem Verlauf löschen?">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="btn small ghost danger" name="act" value="clear">Verlauf löschen</button></form>
+    {% endif %}</div>
+  {% if history['items'] %}
+  <p class="small">{{ history['items'] | length }} Bücher, {{ history.valued }} mit Wert, zusammen ca. {{ '%.0f' | format(history.total) }} €.</p>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Wann</th><th>Buch</th><th>ISBN</th><th class="right">Wert</th><th>Quelle</th></tr></thead>
+    <tbody>
+    {% for h in history['items'][:30] %}
+      <tr><td>{{ h.at | ts }}</td><td>{{ h.title }}{% if h.author %}<br><span class="small muted">{{ h.author }}</span>{% endif %}</td>
+          <td><code class="small">{{ h.isbn }}</code></td>
+          <td class="right">{% if h.value %}{{ '%.2f' | format(h.value.lo) }}–{{ '%.2f' | format(h.value.hi) }} €{% else %}–{% endif %}</td>
+          <td class="small">{{ {'ki': 'KI', 'ebay': 'eBay'}.get(h.value.src, '') if h.value else '' }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <p class="small muted">Noch kein Buch geprüft.</p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% from "setup/_wizard.html" import progress, back %}
+{% from "_ui.html" import ico, tool_ico %}
+{% block title %}Fertig · Einrichten{% endblock %}
+{% block main_class %}container wiz{% endblock %}
+{% block content %}
+{{ progress(wiz) }}
+<h1>{{ 'Das war alles' if on else 'Noch nichts eingeschaltet' }}</h1>
+<p class="wiz-about">{% if on %}{{ on | length }} {{ 'Tool ist' if on | length == 1 else 'Tools sind' }} eingeschaltet.
+   Was noch fehlt, steht jeweils daneben.{% else %}Du hast alle Tools übersprungen. Das Dashboard bleibt leer, bis du unter
+   <em>Einstellungen → Tools</em> etwas einschaltest.{% endif %}</p>
+
+{% if on %}
+<section class="card">
+  <h2>Eingeschaltet <span class="count">{{ on | length }}</span></h2>
+  <ul class="tool-list">
+  {% for t, acc in on %}
+    <li><a class="tool-row" href="{{ url_for('setup.tool', slug=t.slug, w=1) }}">
+      <span class="tool-ico">{{ tool_ico(t.slug) }}</span>
+      <span class="tool-main"><b>{{ t.name }}</b>{% if t.more %}<small>{{ t.more[1] }}</small>{% endif %}</span>
+      {% if acc.missing %}<span class="tool-status tone-warn">Zugang fehlt: {{ acc.missing | join(', ') }}</span>
+      {% else %}<span class="tool-status tone-ok"><i class="dot up"></i>bereit</span>{% endif %}
+      {{ ico('chevron', 'chev') }}
+    </a></li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% if not notify_ok or (not family_pw and on | selectattr('0.slug', 'in', ['family', 'einkauf', 'buecher', 'tonies']) | list) %}
+<section class="card">
+  <h2>Noch offen</h2>
+  <ul class="wiz-list">
+    {% if not notify_ok %}<li>{{ ico('bell') }}<span><b>Benachrichtigungen</b> sind nicht eingerichtet – Warnungen kommen so nicht aufs Handy.
+        <a href="{{ url_for('setup.notify') }}">Jetzt einrichten</a></span></li>{% endif %}
+    {% if not family_pw and on | selectattr('0.slug', 'in', ['family', 'einkauf', 'buecher', 'tonies']) | list %}
+    <li>{{ ico('lock') }}<span><b>Familien-Passwort</b> fehlt noch: Damit melden sich Tablet und Handys der Familie an und sehen nur
+        ihre Seiten.{% if tool_on('family') %} <a href="{{ url_for('family.settings') }}">Familie → Einrichten</a>{% endif %}</span></li>{% endif %}
+  </ul>
+</section>
+{% endif %}
+
+{% if off %}
+<section class="card">
+  <h2>Nicht eingeschaltet <span class="count">{{ off | length }}</span></h2>
+  <p class="muted">{{ off | map(attribute='name') | join(', ') }}.</p>
+  <p class="small muted">Jederzeit nachholen unter <em>Einstellungen → Tools</em>.</p>
+</section>
+{% endif %}
+
+<form method="post" class="wiz-nav">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  {{ back(wiz) }}
+  <button class="btn primary">Zur Übersicht{{ ico('chevron') }}</button>
+</form>
+{% endblock %}

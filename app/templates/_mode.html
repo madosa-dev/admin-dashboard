@@ -1,0 +1,22 @@
+{# Hell/Dunkel: „auto“ folgt dem Gerät, „light“/„dark“ sind fest gewählt. Setzt data-mode am <html>,
+   bevor die Seite gezeichnet wird, und färbt die Statusleiste passend. Erwartet: mode, colors (hell, dunkel).
+   Optional dim: Ruhemodus „ausgegraut“ ist möglich – war die Seite beim Neuladen ausgegraut, bleibt sie es ohne Aufblitzen. #}
+<meta name="theme-color" content="{{ colors[1] if mode == 'dark' else colors[0] }}">
+<script>
+  (() => {
+    const pref = {{ mode | tojson }}, colors = {{ colors | list | tojson }}, mq = matchMedia("(prefers-color-scheme: dark)");
+    const root = document.documentElement;
+    let forced = null;
+    try {
+      if ({{ (dim | default(false)) | tojson }} && localStorage.getItem("family-dim") === "1") { forced = "dark"; root.classList.add("dim"); }
+      else localStorage.removeItem("family-dim");
+    } catch (e) {}
+    const apply = () => {
+      const dark = forced ? forced === "dark" : pref === "dark" || (pref !== "light" && mq.matches);
+      root.dataset.mode = dark ? "dark" : "light";
+      document.querySelector('meta[name="theme-color"]').content = colors[dark ? 1 : 0];
+    };
+    apply(); mq.addEventListener("change", apply);
+    window.pageMode = {force(v) { forced = v; apply(); }};     // vorübergehend erzwingen (null = wieder wie eingestellt)
+  })();
+</script>

@@ -1,0 +1,14 @@
+{# Bausteine des Assistenten: Fortschritt oben, Knopfzeile unten. wiz = {n, of, prev, next} aus setup._wizard(). #}
+{% from "_ui.html" import ico %}
+{% macro progress(wiz) %}
+<div class="wiz-progress" role="group" aria-label="Fortschritt">
+  <span class="wiz-step">Schritt {{ wiz.n }} von {{ wiz.of }}</span>
+  <span class="meter" role="progressbar" aria-valuemin="1" aria-valuemax="{{ wiz.of }}" aria-valuenow="{{ wiz.n }}"><i style="width: {{ (wiz.n / wiz.of * 100) | round | int }}%"></i></span>
+  <form method="post" action="{{ url_for('setup.later') }}" class="inline"
+        data-confirm="Assistent beenden? Alles lässt sich später unter Einstellungen → Tools einrichten.">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <button class="btn ghost small">Später weitermachen</button>
+  </form>
+</div>
+{% endmacro %}
+{% macro back(wiz) %}{% if wiz and wiz.prev %}<a class="btn ghost" href="{{ wiz.prev }}">Zurück</a>{% endif %}{% endmacro %}

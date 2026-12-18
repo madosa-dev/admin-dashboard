@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Anmelden · Admin-Dashboard{% endblock %}
+{% block main_class %}login-wrap{% endblock %}
+{% block content %}
+<form method="post" class="login">
+  <div class="login-brand">
+    <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+    <h1>Admin-Dashboard<small>Heimserver</small></h1>
+  </div>
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <label>Passwort
+    <input type="password" name="password" autofocus required autocomplete="current-password">
+  </label>
+  {% if error %}<p class="error-text" role="alert">{{ error }}</p>{% endif %}
+  <button class="btn primary">Anmelden</button>
+</form>
+{% endblock %}

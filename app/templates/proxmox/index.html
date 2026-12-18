@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% from "_ui.html" import ico %}
+{% block title %}Proxmox · Admin-Dashboard{% endblock %}
+{% block main_class %}container wide{% endblock %}
+{% block content %}
+<h1>Proxmox</h1>
+
+<div class="grid">
+{% for n in nodes %}
+  <section class="card stat-card">
+    <div class="card-head"><h2>Node {{ n.node }}</h2><span class="tag {{ 'add' if n.status == 'online' else 'rem' }}">{{ n.status }}</span></div>
+    <div class="meter-row"><span>CPU</span><div class="meter"><i style="width: {{ (n.cpu or 0) * 100 }}%"></i></div><span>{{ n.cpu | pct }}</span></div>
+    <div class="meter-row"><span>RAM</span><div class="meter"><i style="width: {{ (n.mem / n.maxmem * 100) if n.maxmem else 0 }}%"></i></div><span>{{ n.mem | size }} / {{ n.maxmem | size }}</span></div>
+    <div class="meter-row"><span>Disk</span><div class="meter"><i style="width: {{ (n.disk / n.maxdisk * 100) if n.maxdisk else 0 }}%"></i></div><span>{{ n.disk | size }} / {{ n.maxdisk | size }}</span></div>
+    <p class="small muted">Läuft seit {{ n.uptime | duration }}</p>
+    {% set c = certs.get(n.node) %}
+    <p class="small">
+      {% if c and c.kind == 'le' %}{{ ico('lock') }} Let's Encrypt · <span class="{{ 'error-text' if c.days is not none and c.days < 7 else ('warn-text' if c.days is not none and c.days < 14 else '') }}">noch {{ c.days }} Tage</span>
+      {% elif c and c.kind == 'custom' %}{{ ico('lock') }} Eigenes Zertifikat{% if c.days is not none %} · noch {{ c.days }} Tage{% endif %}
+      {% elif c %}<span class="warn-text">Selbstsigniertes Zertifikat</span>{% endif %}
+      · <a href="{{ url_for('.https') }}">{{ 'HTTPS' if c and c.kind != 'self' else 'HTTPS einrichten' }}</a>
+    </p>
+  </section>
+{% endfor %}
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <h2>Container &amp; VMs <span class="count">{{ guests | length }}</span></h2>
+    <div class="seg" id="filter">
+      <button class="active" data-f="all">Alle</button>
+      <button data-f="running">Laufend ({{ guests | selectattr('status', 'equalto', 'running') | list | length }})</button>
+      <button data-f="stopped">Gestoppt ({{ guests | rejectattr('status', 'equalto', 'running') | list | length }})</button>
+    </div>
+  </div>
+  <div class="table-wrap">
+  <table class="table rows-m" id="guests">
+    <thead><tr><th></th><th>ID</th><th>Name</th><th>IP</th><th class="hide-m">CPU</th><th class="hide-m">RAM</th><th class="hide-m">Disk</th><th class="hide-m">Laufzeit</th><th class="hide-m">Links</th><th></th></tr></thead>
+    <tbody>
+    {% for g in guests %}
+      <tr data-status="{{ 'running' if g.status == 'running' else 'stopped' }}">
+        <td class="lead"><span class="dot {{ 'up' if g.status == 'running' else 'off' }}" title="{{ g.status }}"></span></td>
+        <td class="mono muted inl" data-label="ID">{{ g.vmid }}</td>
+        <td class="first-m"><strong>{{ g.name }}</strong> <span class="muted small">{{ 'VM' if g.type == 'qemu' else '' }}</span>
+          <div class="tags">{% for t in g.tags_list %}<span class="tag muted-tag">{{ t }}</span>{% endfor %}</div></td>
+        <td class="mono inl">{% if g.ip %}<a href="http://{{ g.ip }}" target="_blank" rel="noopener">{{ g.ip }}</a>{% else %}<span class="muted">–</span>{% endif %}</td>
+        {% if g.status == 'running' %}
+          <td class="inl" data-label="CPU">{{ g.cpu | pct }}</td>
+          <td class="inl" data-label="RAM" title="{{ g.mem | size }} von {{ g.maxmem | size }}"><div class="meter small"><i style="width: {{ (g.mem / g.maxmem * 100) if g.maxmem else 0 }}%"></i></div>{{ g.mem | size }}</td>
+          <td class="inl" data-label="Disk" title="{{ g.disk | size }} von {{ g.maxdisk | size }}">{{ (g.disk / g.maxdisk) | pct if g.maxdisk else '–' }}</td>
+          <td class="small inl" data-label="Läuft">{{ g.uptime | duration }}</td>
+        {% else %}
+          <td colspan="4" class="muted small inl">gestoppt · {{ g.maxmem | size }} RAM · {{ g.maxdisk | size }} Disk</td>
+        {% endif %}
+        <td class="small hide-m">{% for l in g.links[:3] %}<a href="{{ l }}" target="_blank" rel="noopener" title="{{ l }}">{{ l.split('//')[1].split('/')[0] }}</a><br>{% endfor %}</td>
+        <td class="right nowrap acts">
+          {% set base = '/proxmox/' ~ g.node ~ '/' ~ g.type ~ '/' ~ g.vmid ~ '/' %}
+          {% if g.status == 'running' %}
+            <form method="post" action="{{ base }}reboot" class="inline" data-confirm="{{ g.name }} neu starten?">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="name" value="{{ g.name }}">
+              <button class="btn ghost small" title="Neu starten" aria-label="Neu starten">{{ ico('refresh') }}<span class="lbl-m">Neu starten</span></button></form>
+            <form method="post" action="{{ base }}shutdown" class="inline" data-confirm="{{ g.name }} herunterfahren?">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="name" value="{{ g.name }}">
+              <button class="btn ghost small danger" title="Herunterfahren" aria-label="Herunterfahren">{{ ico('power') }}<span class="lbl-m">Herunterfahren</span></button></form>
+          {% else %}
+            <form method="post" action="{{ base }}start" class="inline">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="name" value="{{ g.name }}">
+              <button class="btn small" title="Starten">{{ ico('play') }} Start</button></form>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+  document.querySelectorAll("#filter button").forEach(b => b.addEventListener("click", () => {
+    document.querySelectorAll("#filter button").forEach(x => x.classList.toggle("active", x === b));
+    document.querySelectorAll("#guests tbody tr").forEach(tr =>
+      tr.hidden = b.dataset.f !== "all" && tr.dataset.status !== b.dataset.f);
+  }));
+</script>
+{% endblock %}

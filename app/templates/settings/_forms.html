@@ -1,0 +1,234 @@
+{# Formulare für die Zugänge zu fremden Systemen – eine Stelle für die Seite „Einstellungen“ und den Assistenten (/setup/).
+   Aufruf: {% from "settings/_forms.html" import integration %} … {{ integration('proxmox', cfg, ok) }}
+   back: Pfad, auf den nach dem Speichern zurückgeleitet wird (Assistent); leer = Einstellungen. #}
+{% macro secret(name, value, label, hint='') %}
+  <label>{{ label }} {% if value %}<span class="muted small">(gespeichert – leer lassen = unverändert)</span>{% endif %}
+    <input type="password" name="{{ name }}" autocomplete="new-password" {{ 'placeholder=' ~ hint if hint }}>
+  </label>
+{% endmacro %}
+{% macro buttons(ok) %}
+  <div class="row">
+    <button class="btn primary">Speichern &amp; testen</button>
+    {% if ok %}<button class="btn ghost small danger" name="action" value="forget"
+       onclick="return confirm('Gespeicherte Passwörter/Schlüssel dieses Bereichs löschen?')">Zugangsdaten löschen</button>{% endif %}
+  </div>
+{% endmacro %}
+{% macro integration(name, cfg, ok, back='') %}
+{% set status = {name: ok} %}
+{% if name == 'ionos' %}
+  <p class="small muted">API-Key unter <a href="https://developer.hosting.ionos.de/keys" target="_blank" rel="noopener">developer.hosting.ionos.de/keys</a>, Format <code>präfix.secret</code>.
+     Genutzt von: DynDNS, Dienste.</p>
+  <form method="post" action="{{ url_for('settings.save', name='ionos', next=back or none) }}" class="stack">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    {{ secret("api_key", cfg.ionos.api_key, "API-Key", "präfix.secret") }}
+    {{ buttons(status.ionos) }}
+  </form>
+{% elif name == 'fritzbox' %}
+  <p class="small muted">In der FRITZ!Box: <em>Heimnetz → Netzwerk → Netzwerkeinstellungen → „Zugriff für Anwendungen zulassen“</em>
+     und unter <em>System → FRITZ!Box-Benutzer</em> einen Benutzer mit dem Recht „FRITZ!Box Einstellungen“.
+     Genutzt von: DynDNS, FRITZ!Box.</p>
+  <form method="post" action="{{ url_for('settings.save', name='fritzbox', next=back or none) }}" class="stack">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <label>Adresse <input name="host" value="{{ cfg.fritzbox.host }}"></label>
+    <label>Benutzer <input name="user" value="{{ cfg.fritzbox.user or 'fritz_dyndns' }}" autocomplete="off"></label>
+    {{ secret("password", cfg.fritzbox.password, "Passwort") }}
+    {{ buttons(status.fritzbox) }}
+  </form>
+{% elif name == 'proxmox' %}
+  <details class="small muted help">
+    <summary>So legst du den API-Token an</summary>
+    <ol>
+      <li>Proxmox → <em>Rechenzentrum → Berechtigungen → API-Token → Hinzufügen</em>: Benutzer <code>root@pam</code>,
+          Token-ID <code>dashboard</code>, „Privilegientrennung“ angehakt lassen. Das angezeigte Secret kopieren (wird nur einmal gezeigt).</li>
+      <li><em>Berechtigungen → Hinzufügen → API-Token-Berechtigung</em>: Pfad <code>/</code>, Token <code>root@pam!dashboard</code>, Rolle <code>PVEAuditor</code> (nur lesen).</li>
+      <li>Für Start/Stopp und damit Backups sichtbar sind: Pfad <code>/vms</code>, gleicher Token, Rolle <code>PVEVMUser</code>
+          (enger: eine eigene Rolle mit <code>VM.Audit</code>, <code>VM.PowerMgmt</code>, <code>VM.Backup</code>).
+          Der Installer für Proxmox legt genau so einen Token selbst an.</li>
+      <li>Damit das Dashboard die Backup-Dateien sieht: Pfad <code>/storage</code>, gleicher Token, Rolle <code>PVEDatastoreUser</code>
+          (Proxmox zeigt Backups nur mit dem Recht „Datastore.AllocateSpace“).</li>
+      <li>Nur zum Einrichten von HTTPS für Proxmox: zeitweise <code>Sys.Modify</code> auf <code>/</code>. Befehle und Schritte stehen unter
+          <a href="{{ url_for('proxmox.https') }}">Proxmox → HTTPS einrichten</a>.</li>
+    </ol>
+  </details>
+  <form method="post" action="{{ url_for('settings.save', name='proxmox', next=back or none) }}" class="stack">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <div class="row">
+      <label class="grow">Host <input name="host" value="{{ cfg.proxmox.host }}" placeholder="IP von Proxmox, z. B. 192.168.178.10"></label>
+      <label>Port <input name="port" value="{{ cfg.proxmox.port }}" size="6"></label>
+    </div>
+    <label>Token-ID <input name="token_id" value="{{ cfg.proxmox.token_id or 'root@pam!dashboard' }}" autocomplete="off"></label>
+    {{ secret("secret", cfg.proxmox.secret, "Token-Secret", "xxxxxxxx-xxxx-…") }}
+    <label class="check"><input type="checkbox" name="verify_ssl" value="1" {{ 'checked' if cfg.proxmox.verify_ssl }}>
+      Zertifikat prüfen <span class="muted small">(aus lassen bei dem selbstsignierten Standard-Zertifikat)</span></label>
+    {{ buttons(status.proxmox) }}
+  </form>
+{% elif name == 'npm' %}
+  <p class="small muted">Am besten im Proxy Manager einen eigenen Benutzer (Administrator, ohne 2FA) fürs Dashboard anlegen.
+     Für Let's-Encrypt-Zertifikate nutzt der Proxy Manager die E-Mail-Adresse dieses Benutzers. Genutzt von: Dienste, Monitor.</p>
+  <form method="post" action="{{ url_for('settings.save', name='npm', next=back or none) }}" class="stack">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <label>Adresse <input name="url" value="{{ cfg.npm.url }}" placeholder="http://192.168.178.11:81"></label>
+    <label>E-Mail (Login) <input name="email" value="{{ cfg.npm.email }}" autocomplete="off"></label>
+    {{ secret("password", cfg.npm.password, "Passwort") }}
+    {{ buttons(status.npm) }}
+  </form>
+{% elif name == 'notify' %}
+  <p class="small muted">Für Monitor- und Backup-Warnungen. <strong>ntfy</strong>: App installieren, ein schwer erratbares Thema abonnieren
+     (z. B. <code>homeserver-a8f3k2</code>) und hier eintragen. <strong>Webhook</strong>: z. B. ein n8n-Workflow, der JSON
+     (<code>title</code>, <code>message</code>, <code>priority</code>) weiterverarbeitet. Eins von beiden genügt.</p>
+  <form method="post" action="{{ url_for('settings.save', name='notify', next=back or none) }}" class="stack">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <div class="row">
+      <label class="grow">ntfy-Server <input name="ntfy_url" value="{{ cfg.notify.ntfy_url }}"></label>
+      <label class="grow">Thema <input name="ntfy_topic" value="{{ cfg.notify.ntfy_topic }}" autocomplete="off"></label>
+    </div>
+    {{ secret("ntfy_token", cfg.notify.ntfy_token, "ntfy-Zugangstoken (optional)") }}
+    <label>Webhook-URL (optional) <input name="webhook_url" value="{{ cfg.notify.webhook_url }}" placeholder="http://192.168.178.20:5678/webhook/…"></label>
+    <div class="row"><button class="btn primary">Speichern &amp; Test senden</button></div>
+  </form>
+{% elif name == 'immich' %}
+  <p class="small muted">Für den Rückblick „Heute vor … Jahren“ und den Fotorahmen. In Immich: <em>Profilbild → Kontoeinstellungen → API-Schlüssel → Neuer API-Schlüssel</em>,
+     Berechtigungen <code>memory.read</code> und <code>asset.view</code>, für den Fotorahmen zusätzlich <code>asset.read</code> und <code>album.read</code>
+     (oder „Alle“). Genutzt von: Startseite, Familien-Seite.</p>
+  <form method="post" action="{{ url_for('settings.save', name='immich', next=back or none) }}" class="stack">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <label>Adresse <input name="url" value="{{ cfg.immich.url }}" placeholder="http://192.168.178.12:2283"></label>
+    {{ secret("api_key", cfg.immich.api_key, "API-Schlüssel") }}
+    {{ buttons(status.immich) }}
+  </form>
+{% elif name == 'caldav' %}
+  <p class="small muted">Private Kalender auf der Familien-Seite – ohne öffentlichen Freigabe-Link. Das Dashboard liest nur Termine.
+     Genutzt von: Familien-Seite (Kalender auswählen unter <a href="{{ url_for('family.settings') }}">Familie → Einrichten</a>).</p>
+  <details class="small muted help">
+    <summary>So legst du das app-spezifische Passwort an</summary>
+    <ol>
+      <li><a href="https://account.apple.com" target="_blank" rel="noopener">account.apple.com</a> (früher appleid.apple.com) öffnen
+          → <em>Anmeldung und Sicherheit → App-spezifische Passwörter</em> → „+“, Name z. B. <code>Dashboard</code>.</li>
+      <li>Das angezeigte Passwort (<code>xxxx-xxxx-xxxx-xxxx</code>) unten eintragen, als Benutzer deine Apple-ID (E-Mail-Adresse).
+          Dein normales Apple-Passwort funktioniert hier nicht.</li>
+      <li>Ein app-spezifisches Passwort öffnet Kalender, Kontakte und Mail deines iCloud-Kontos. Es liegt nur hier im Container
+          und lässt sich bei Apple jederzeit einzeln widerrufen.</li>
+    </ol>
+    <p>Andere CalDAV-Server gehen genauso, z. B. Nextcloud: Adresse <code>https://…/remote.php/dav</code>, Benutzername und ein App-Passwort.</p>
+  </details>
+  <form method="post" action="{{ url_for('settings.save', name='caldav', next=back or none) }}" class="stack">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <label>Server <input name="url" value="{{ cfg.caldav.url }}"></label>
+    <label>Apple-ID / Benutzer <input name="user" value="{{ cfg.caldav.user }}" autocomplete="off" placeholder="name@icloud.com"></label>
+    {{ secret("password", cfg.caldav.password, "App-spezifisches Passwort", "xxxx-xxxx-xxxx-xxxx") }}
+    {{ buttons(status.caldav) }}
+  </form>
+{% elif name == 'battlenet' %}
+  <p class="small muted">Für den Serverstatus von World of Warcraft: Forever (Regelsets Normal/PvE, PvP …).
+     Genutzt von: Familien-Seite (Auswahl unter <a href="{{ url_for('family.settings') }}">Familie → Einrichten</a>).</p>
+  <details class="small muted help">
+    <summary>So legst du den API-Client an (kostenlos)</summary>
+    <ol>
+      <li><a href="https://develop.battle.net/access/clients" target="_blank" rel="noopener">develop.battle.net → API Access</a>
+          mit deinem Battle.net-Konto öffnen → „Create Client“.</li>
+      <li>Client Name weltweit eindeutig wählen (z. B. <code>meinname-home-dashboard</code>), Redirect URLs leer lassen,
+          „I do not have a service URL for this client“ anhaken, Intended Use: „Privates Heim-Dashboard, zeigt den Status der WoW-Forever-Regelsets“.</li>
+      <li>Client-ID und Client-Secret unten eintragen. Der Client liest nur öffentliche Spieldaten – kein Zugriff auf dein Konto.</li>
+    </ol>
+  </details>
+  <form method="post" action="{{ url_for('settings.save', name='battlenet', next=back or none) }}" class="stack">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <label>Region <select name="region">{% for k, v in {'eu': 'Europa', 'us': 'Amerika', 'kr': 'Korea', 'tw': 'Taiwan'}.items() %}
+      <option value="{{ k }}" {{ 'selected' if cfg.battlenet.region == k }}>{{ v }}</option>{% endfor %}</select></label>
+    <label>Client-ID <input name="client_id" value="{{ cfg.battlenet.client_id }}" autocomplete="off"></label>
+    {{ secret("client_secret", cfg.battlenet.client_secret, "Client-Secret") }}
+    {{ buttons(status.battlenet) }}
+  </form>
+{% elif name == 'homeassistant' %}
+  <p class="small muted">Für die Kachel „Zuhause“: Temperaturen, offene Fenster, Lichter und Szenen.
+     Genutzt von: Familien-Seite (Geräte auswählen unter <a href="{{ url_for('family.settings') }}#ha">Familie → Einrichten</a>).</p>
+  <details class="small muted help">
+    <summary>So legst du das Zugriffstoken an</summary>
+    <ol>
+      <li>In Home Assistant unten links auf deinen Namen tippen → Reiter <em>Sicherheit</em> → ganz unten
+          <em>Langlebige Zugriffstoken → Token erstellen</em>, Name z. B. <code>Dashboard</code>.</li>
+      <li>Das Token wird nur einmal angezeigt. Gleich kopieren und unten eintragen.</li>
+      <li>Das Token darf alles, was dein Home-Assistant-Benutzer darf. Wer es enger haben will, legt in Home Assistant einen eigenen
+          Benutzer ohne Adminrechte an und erstellt das Token dort. Es liegt nur hier im Container und lässt sich in Home Assistant jederzeit löschen.</li>
+    </ol>
+  </details>
+  <form method="post" action="{{ url_for('settings.save', name='homeassistant', next=back or none) }}" class="stack">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <label>Adresse <input name="url" value="{{ cfg.homeassistant.url }}" placeholder="http://homeassistant.local:8123"></label>
+    {{ secret("token", cfg.homeassistant.token, "Langlebiges Zugriffstoken") }}
+    <label class="check"><input type="checkbox" name="verify_ssl" value="1" {{ 'checked' if cfg.homeassistant.verify_ssl }}> Zertifikat prüfen (nur bei https, bei selbst signiertem Zertifikat abwählen)</label>
+    {{ buttons(status.homeassistant) }}
+  </form>
+{% elif name == 'bambu' %}
+  <p class="small muted">Status, Kamera und Licht kommen aus Home Assistant (Integration „Bambu Lab“), dafür braucht es hier nichts.
+     Der Zugangscode ist nur für die <a href="{{ url_for('drucker.index') }}">3D-Ansicht</a>: Das Dashboard holt damit je Druckauftrag einmal die
+     Druckdatei von der SD-Karte (FTPS, Port 990) und liest daraus die Bahnen. Es lädt nichts hoch und steuert den Drucker nicht.</p>
+  <details class="small muted help">
+    <summary>Wo steht der Zugangscode?</summary>
+    <ol>
+      <li>Am Drucker: <em>Einstellungen (Zahnrad) → WLAN</em> (beim P1S unter „Netzwerk“) → <strong>Zugangscode</strong>, 8 Zeichen.
+          Derselbe Code steht in Home Assistant bei der Integration „Bambu Lab“.</li>
+      <li>Der Code erlaubt im Heimnetz die volle Steuerung des Druckers. Er liegt nur hier im Container. Erzeugt man am Drucker einen neuen,
+          muss er auch hier und in Home Assistant neu eingetragen werden.</li>
+      <li>Adresse leer lassen: Dann nimmt das Dashboard die IP, die Home Assistant meldet.</li>
+    </ol>
+  </details>
+  <form method="post" action="{{ url_for('settings.save', name='bambu', next=back or none) }}" class="stack">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <label>Adresse (optional) <input name="host" value="{{ cfg.bambu.host }}" placeholder="aus Home Assistant" autocomplete="off"></label>
+    {{ secret("access_code", cfg.bambu.access_code, "LAN-Zugangscode", "8 Zeichen") }}
+    {{ buttons(status.bambu) }}
+  </form>
+{% elif name == 'ebay' %}
+  <p class="small muted">Für den Marktwert im Tool Bücher: aktuelle Angebote zur ISBN auf ebay.de (Preis, Zustand, „Erstausgabe“ im Titel).
+     Liest nur öffentliche Angebote, kein Zugriff auf ein eBay-Konto. Ohne eBay zeigt das Tool Ausgabe, Neupreis, die Schätzung der KI
+     und Links zu ZVAB, booklooker, eurobuch und den verkauften Artikeln.</p>
+  <details class="small muted help">
+    <summary>So bekommst du die Schlüssel (kostenlos)</summary>
+    <ol>
+      <li><a href="https://developer.ebay.com/signin" target="_blank" rel="noopener">developer.ebay.com</a> → mit deinem eBay-Konto
+          registrieren („Join“), Bestätigung abwarten (meist wenige Minuten, manchmal einen Tag).</li>
+      <li><em>Hi … → Application Keys</em> → bei <strong>Production</strong> einen Namen eintragen (z. B. <code>heim-dashboard</code>) → „Create a keyset“.</li>
+      <li>eBay fragt nach Benachrichtigungen zur Konto-Löschung: „Exempted from Marketplace Account Deletion“ wählen,
+          Grund „I do not persist eBay data“ – das Dashboard speichert keine Daten von eBay-Nutzern.</li>
+      <li><strong>App ID (Client ID)</strong> und <strong>Cert ID (Client Secret)</strong> des Production-Keysets unten eintragen
+          (nicht Sandbox). Erlaubt sind 5 000 Abfragen am Tag; das Tool fragt je Buch einmal und merkt es sich 6 Stunden.</li>
+    </ol>
+  </details>
+  <form method="post" action="{{ url_for('settings.save', name='ebay', next=back or none) }}" class="stack">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <label>App ID (Client ID) <input name="client_id" value="{{ cfg.ebay.client_id }}" autocomplete="off"></label>
+    {{ secret("client_secret", cfg.ebay.client_secret, "Cert ID (Client Secret)") }}
+    {{ buttons(status.ebay) }}
+  </form>
+{% elif name == 'arr' %}
+  <p class="small muted">Für das Tool <a href="{{ url_for('arr.index') }}">Arr</a>: Anfragen, Downloads, Kalender, was gerade läuft, Warnungen.
+     Jede App ist für sich optional – was fehlt, blendet das Tool aus. Mit den Schlüsseln kann das Dashboard die Apps vollständig steuern.</p>
+  <details class="small muted help">
+    <summary>Wo stehen die Schlüssel?</summary>
+    <ol>
+      <li><strong>Radarr, Sonarr, Prowlarr:</strong> <em>Einstellungen → Allgemein → API-Schlüssel</em>.</li>
+      <li><strong>SABnzbd:</strong> <em>Config (Zahnrad) → General → Security → API Key</em> (nicht der NZB-Key).</li>
+      <li><strong>Seerr:</strong> <em>Einstellungen → Allgemein → API-Schlüssel</em>.</li>
+      <li><strong>Jellyfin:</strong> <em>Dashboard → API-Schlüssel → +</em>, Name z. B. <code>Dashboard</code>.</li>
+      <li><strong>qBittorrent:</strong> Benutzer und Passwort der Weboberfläche. Nach 5 falschen Versuchen sperrt qBittorrent
+          die Adresse des Dashboards für eine Stunde. Ohne qBittorrent fehlt nur der VPN-Status und „Torrents pausieren“.</li>
+    </ol>
+  </details>
+  <form method="post" action="{{ url_for('settings.save', name='arr', next=back or none) }}" class="stack">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    {% for key, label, port in [('radarr', 'Radarr', 7878), ('sonarr', 'Sonarr', 8989), ('prowlarr', 'Prowlarr', 9696), ('sabnzbd', 'SABnzbd', 8080), ('seerr', 'Seerr', 5055), ('jellyfin', 'Jellyfin', 8096)] %}
+    <div class="row">
+      <label class="grow">{{ label }} – Adresse <input name="{{ key }}_url" value="{{ cfg.arr[key ~ '_url'] }}" placeholder="http://192.168.178.20:{{ port }}"></label>
+      <div class="grow">{{ secret(key ~ '_key', cfg.arr[key ~ '_key'], 'API-Schlüssel') }}</div>
+    </div>
+    {% endfor %}
+    <div class="row">
+      <label class="grow">qBittorrent – Adresse <input name="qbit_url" value="{{ cfg.arr.qbit_url }}" placeholder="http://192.168.178.20:8081"></label>
+      <label class="grow">Benutzer <input name="qbit_user" value="{{ cfg.arr.qbit_user }}" autocomplete="off"></label>
+      <div class="grow">{{ secret('qbit_password', cfg.arr.qbit_password, 'Passwort') }}</div>
+    </div>
+    {{ buttons(status.arr) }}
+  </form>
+{% endif %}
+{% endmacro %}

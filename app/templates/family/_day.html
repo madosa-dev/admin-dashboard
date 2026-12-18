@@ -1,0 +1,102 @@
+{# Tagesbild: der Tag in Bildern, für Kinder, die noch nicht lesen. Dieselbe Karte in der Kachel und groß im Vollbild.
+   body(c): Inhalt einer Karte (c aus tagesbild.cards).  view(day): das Vollbild mit Heute/Morgen.  script(auto): einmal je Seite. #}
+{% from "family/_icons.html" import icon %}
+
+{% macro body(c) -%}
+{# zwei Gruppen: wer ist wo (Kinder, bringt/holt) und was ist draußen los (Wetter, Kleidung, Besonderes).
+   Ist die Karte breit genug, stehen sie nebeneinander, sonst untereinander. #}
+{% if c.kids or c.handover %}
+<div class="day-a" style="--n: {{ [c.kids | length, 2] | max }}">
+  {% if c.kids %}
+  <div class="day-kids">
+    {% for k in c.kids %}
+    <div class="day-kid {{ k.where }}{{ ' off' if k.off }}" style="--kid: {{ k.color }}">
+      <span class="day-pic">{{ icon('kita' if k.where == 'kita' else 'home') }}</span>
+      <b>{{ k.who }}</b>
+      <small>{{ 'Kita' if k.where == 'kita' else (k.note or 'Zuhause') }}{% if k.where == 'kita' and k.note %} {{ k.note }}{% endif %}</small>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% if c.handover %}
+  <div class="day-ho" data-date="{{ c.date.isoformat() }}">
+    {% for role, verb in [('bring', 'bringt'), ('pick', 'holt')] %}
+    <span class="day-who{{ ' unset' if not c.handover[role] }}" data-role="{{ role }}"><i>{{ c.handover[role][:1] or '?' }}</i><span><small>{{ verb }}</small><b>{{ c.handover[role] or '?' }}</b></span></span>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+{% if c.weather or c.wear or c.specials %}
+<div class="day-b">
+  {% if c.weather or c.wear %}
+  <div class="day-out">
+    {% if c.weather %}
+    <span class="day-wx">{{ icon(c.weather.sym, 'wx-' ~ c.weather.sym) }}<span><b>{{ c.weather.max }}°</b><small>{{ c.weather.min }}°{% if c.weather.rain %} · {{ c.weather.rain }} %{% endif %}</small></span></span>
+    {% endif %}
+    {% for it in c.wear %}<span class="day-thing wear-{{ it.icon }}">{{ icon(it.icon) }}<small>{{ it.text }}</small></span>{% endfor %}
+  </div>
+  {% endif %}
+  {% if c.specials %}
+  <ul class="day-specials">
+    {% for sp in c.specials %}
+    <li class="sp-{{ sp.kind }}{{ ' tone-' ~ sp.tone if sp.tone }}"{% if sp.color %} style="--cal: {{ sp.color }}"{% endif %}>{{ icon(sp.icon) }}<span>{% if sp.time %}<small>{{ sp.time }}</small> {% endif %}{{ sp.text }}</span></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</div>
+{% endif %}
+{% if c.empty %}<p class="empty">Nichts Besonderes.</p>{% endif %}
+{%- endmacro %}
+
+{% macro view(day) -%}
+<div class="day-view" id="day-view" aria-label="Tagesbild" hidden>
+  <div class="day-top">
+    <div class="day-tabs" role="tablist" aria-label="Tag">
+      {% for c in day.days %}
+      <button type="button" class="day-tab wd-{{ c.wd }}" role="tab" aria-selected="false"><small>{{ c.label }}</small><b>{{ c.weekday }}</b></button>
+      {% endfor %}
+    </div>
+    <button type="button" class="ibtn" id="day-close" aria-label="Tagesbild schließen">{{ icon('x') }}</button>
+  </div>
+  {% for c in day.days %}
+  <article class="day-card wd-{{ c.wd }}" aria-label="{{ c.label }}, {{ c.weekday }}, {{ c.date_long }}" hidden>{{ body(c) }}</article>
+  {% endfor %}
+</div>
+{%- endmacro %}
+
+{% macro script(auto) -%}
+<script>
+  // Tagesbild groß zeigen: Kachel oder Datum antippen. Heute/Morgen umschaltbar; schließt sich nach 3 Minuten ohne Berührung selbst.
+  (() => {
+    const view = document.getElementById("day-view"), AUTO = {{ auto | tojson }};
+    const tabs = [...view.querySelectorAll(".day-tab")], cards = [...view.querySelectorAll(".day-card")];
+    let idle = 0;
+    const pick = i => { tabs.forEach((t, j) => { t.classList.toggle("on", j === i); t.setAttribute("aria-selected", String(j === i)); });
+                        cards.forEach((c, j) => (c.hidden = j !== i)); };
+    // Bildgröße (--u): so groß wie möglich, dann kleiner, bis nichts mehr übersteht. Sehr klein: Kleidung nur noch als Symbol.
+    const fit = (el, box, max) => {
+      const set = u => { el.style.setProperty("--u", u + "px"); el.classList.toggle("tiny", u < 36); };
+      const over = () => box.scrollHeight > box.clientHeight + 1 || box.scrollWidth > box.clientWidth + 1;
+      let u = max; set(u);
+      while (u > 24 && over()) set(u -= 3);
+    };
+    const tile = document.getElementById("day");
+    const fitTile = () => tile && !document.body.classList.contains("layout-edit") && fit(tile.querySelector(".day-body"), tile, 120);
+    const fitView = () => cards.forEach(c => c.hidden || fit(c, view, 150));
+    const close = () => { view.hidden = true; document.body.classList.remove("day-open"); clearTimeout(idle); };
+    const touched = () => { clearTimeout(idle); idle = setTimeout(close, 180000); };
+    document.addEventListener("click", e => {
+      const o = e.target.closest("[data-day-open]");
+      if (!o || document.body.classList.contains("layout-edit")) return;
+      view.hidden = false; document.body.classList.add("day-open"); pick(AUTO); fitView(); touched();
+    });
+    tabs.forEach((t, i) => t.addEventListener("click", () => { pick(i); fitView(); }));
+    let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => { fitTile(); view.hidden || fitView(); }, 120); });
+    document.fonts && document.fonts.ready.then(fitTile); fitTile();
+    document.getElementById("day-close").addEventListener("click", close);
+    view.addEventListener("pointerdown", touched);
+    document.addEventListener("keydown", e => { if (e.key === "Escape" && !view.hidden) close(); });
+  })();
+</script>
+{%- endmacro %}

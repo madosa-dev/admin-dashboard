@@ -1,0 +1,176 @@
+{% extends "base.html" %}
+{% block title %}DynDNS · Admin-Dashboard{% endblock %}
+{% block content %}
+<h1>DynDNS</h1>
+
+{% if not ionos_ok %}
+<section class="card warn">
+  <p>Noch kein IONOS-API-Key hinterlegt.</p>
+  <a class="btn primary" href="{{ url_for('settings.index') }}#ionos">Zu den Einstellungen</a>
+</section>
+{% else %}
+
+{% if url %}
+<section class="card highlight">
+  <div class="card-head">
+    <h2>Update-URL</h2>
+    <span class="muted small">angewendet {{ s.applied_at | fmt_dt }}</span>
+  </div>
+
+  {% if fritz_ok %}
+  <div id="fritz-status" class="fritz-status muted">FRITZ!Box wird abgefragt …</div>
+  {% endif %}
+
+  <label class="small muted">Nur IPv4</label>
+  <div class="row">
+    <input id="url4" class="mono" value="{{ url }}" readonly>
+    <button class="btn" type="button" data-copy="#url4">Kopieren</button>
+  </div>
+  <label class="small muted">IPv4 + IPv6 (FRITZ!Box setzt die Platzhalter selbst ein)</label>
+  <div class="row">
+    <input id="url6" class="mono" value="{{ url6 }}" readonly>
+    <button class="btn" type="button" data-copy="#url6">Kopieren</button>
+  </div>
+  <div class="row spread">
+    {% if fritz_ok %}
+    <form method="post" action="{{ url_for('.fritz_push') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="btn">An FRITZ!Box senden</button>
+    </form>
+    {% else %}
+    <p class="small muted">Manuell: FRITZ!Box → Internet → Freigaben → DynDNS → „Benutzerdefiniert“. Oder den <a href="{{ url_for('settings.index') }}#fritzbox">FRITZ!Box-Zugang</a>
+       einrichten, dann trägt das Dashboard die URL selbst ein.</p>
+    {% endif %}
+    <form method="post" action="{{ url_for('.update_ip') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="btn ghost small" title="Ruft die Update-URL vom Container aus auf – IONOS übernimmt die aktuelle öffentliche IPv4">IP jetzt melden</button>
+    </form>
+  </div>
+</section>
+{% endif %}
+
+{% if pending_add or pending_remove or s.last_error %}
+<section class="card warn">
+  {% if s.last_error %}<p><strong>Letzter Fehler:</strong> {{ s.last_error }}</p>{% endif %}
+  {% if pending_add or pending_remove %}
+    <p>Diese Änderungen sind noch nicht bei IONOS angewendet:
+      {% for d in pending_add %}<span class="tag add">+ {{ d }}</span>{% endfor %}
+      {% for d in pending_remove %}<span class="tag rem">− {{ d }}</span>{% endfor %}
+    </p>
+  {% endif %}
+  <form method="post" action="{{ url_for('.apply_now') }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <button class="btn primary">Jetzt bei IONOS anwenden</button>
+  </form>
+</section>
+{% endif %}
+
+<section class="card">
+  <div class="card-head">
+    <h2>Domains <span class="count">{{ s.domains|length }}</span></h2>
+    <a class="btn small" href="{{ url_for('.import_records') }}">Aus IONOS importieren …</a>
+  </div>
+
+  <form method="post" action="{{ url_for('.add') }}" class="row add-form">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <input name="domains" placeholder="{{ 'cloud  (oder voller Name wie dev.cloud.example.de)' if zones_list else 'neu.example.de  (mehrere mit Leerzeichen oder Komma)' }}" required autofocus>
+    {% if zones_list %}
+    <span class="muted">.</span>
+    <select name="zone" title="Domain">
+      {% for z in zones_list %}<option value="{{ z }}">{{ z }}</option>{% endfor %}
+    </select>
+    {% endif %}
+    <button class="btn primary">Anlegen &amp; anwenden</button>
+  </form>
+  <p class="small muted">Gibt es die Subdomain bei IONOS noch nicht, wird der DNS-Eintrag automatisch angelegt und zeigt dann auf deinen Router.</p>
+
+  {% if s.domains %}
+  <table class="table" id="domains">
+    <thead><tr><th>Domain</th><th>IP bei IONOS</th><th></th></tr></thead>
+    <tbody>
+    {% for d in s.domains %}
+      <tr data-domain="{{ d }}">
+        <td><a href="https://{{ d }}" target="_blank" rel="noopener">{{ d }}</a>
+            {% if d in pending_add %}<span class="tag add">neu</span>{% endif %}</td>
+        <td class="ip mono muted">…</td>
+        <td class="right">
+          <form method="post" action="{{ url_for('.remove') }}" data-confirm="{{ d }} aus DynDNS entfernen? Danach gibt es eine neue Update-URL.">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="domain" value="{{ d }}">
+            <button class="btn ghost small danger" title="Entfernen">Entfernen</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <p class="muted">Noch keine Domains. Trage oben eine ein oder importiere deine bestehenden Records.</p>
+  {% endif %}
+</section>
+
+<details class="card">
+  <summary><h2>Optionen</h2> {% if fritz_ok and s.fritz_auto %}<span class="tag add">FRITZ!Box automatisch</span>{% endif %}</summary>
+  {% if s.fritz_last_error %}<p class="error-text small">Letzter FRITZ!Box-Fehler: {{ s.fritz_last_error }}</p>{% endif %}
+  <form method="post" action="{{ url_for('.options') }}" class="stack">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <label class="check"><input type="checkbox" name="fritz_auto" value="1" {{ 'checked' if s.fritz_auto }} {{ '' if fritz_ok else 'disabled' }}>
+      Neue Update-URL automatisch in die FRITZ!Box eintragen
+      {% if not fritz_ok %}<span class="muted small">(erst <a href="{{ url_for('settings.index') }}#fritzbox">FRITZ!Box-Zugang einrichten</a>)</span>{% endif %}</label>
+    <label class="check"><input type="checkbox" name="fritz_ipv6" value="1" {{ 'checked' if s.fritz_ipv6 }}>
+      Auch IPv6 melden <span class="muted small">(setzt AAAA-Records auf die IPv6 der FRITZ!Box – nur aktivieren, wenn deine Dienste darüber erreichbar sind)</span></label>
+    <label>Beschreibung bei IONOS
+      <input name="description" value="{{ s.description }}">
+    </label>
+    <div><button class="btn">Speichern</button></div>
+  </form>
+  <hr>
+  <div class="row spread">
+    <form method="post" action="{{ url_for('.apply_now') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="btn">Erneut anwenden (neue URL erzeugen)</button>
+    </form>
+    <form method="post" action="{{ url_for('.reset') }}"
+          data-confirm="Löscht ALLE DynDNS-Konfigurationen in deinem IONOS-Account. Alle bisherigen Update-URLs werden ungültig. Fortfahren?">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="btn danger">Alle DynDNS-Konfigurationen bei IONOS löschen</button>
+    </form>
+  </div>
+</details>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if fritz_ok and url %}
+<script>
+  fetch("{{ url_for('.fritz_status') }}").then(r => r.json()).then(d => {
+    const el = document.getElementById("fritz-status");
+    if (d.error) { el.className = "fritz-status bad"; el.textContent = "FRITZ!Box: " + d.error; return; }
+    const de = {updated: "Update erfolgreich", offline: "noch kein Update seit der letzten Änderung", unknown: "unbekannt"};
+    const st = d.status_v4 ? "IPv4: " + (de[d.status_v4] || d.status_v4) : "";
+    if (d.current && d.enabled) {
+      el.className = "fritz-status good";
+      el.textContent = "✓ FRITZ!Box verwendet diese Update-URL" + (st ? " · Status: " + st : "");
+    } else {
+      el.className = "fritz-status bad";
+      el.textContent = d.enabled === false ? "FRITZ!Box: DynDNS ist ausgeschaltet."
+        : "FRITZ!Box verwendet eine andere URL – „An FRITZ!Box senden“ klicken.";
+    }
+  }).catch(() => {});
+</script>
+{% endif %}
+{% if ionos_ok and s.domains %}
+<script>
+  fetch("{{ url_for('.records_json') }}").then(r => r.json()).then(data => {
+    document.querySelectorAll("#domains tr[data-domain]").forEach(tr => {
+      const cell = tr.querySelector(".ip");
+      if (data.error) { cell.textContent = "–"; cell.title = data.error; return; }
+      const rec = data[tr.dataset.domain] || {A: [], AAAA: []};
+      const ips = [...rec.A, ...rec.AAAA];
+      cell.textContent = ips.length ? ips.join(", ") : "kein A/AAAA-Record";
+      if (!ips.length) cell.classList.add("warn-text");
+    });
+  }).catch(() => {});
+</script>
+{% endif %}
+{% endblock %}

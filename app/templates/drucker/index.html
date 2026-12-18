@@ -1,0 +1,360 @@
+{% extends "base.html" %}
+{% block title %}3D-Drucker · Admin-Dashboard{% endblock %}
+{% block main_class %}container wide{% endblock %}
+{% macro csrf() %}<input type="hidden" name="_csrf" value="{{ csrf_token() }}">{% endmacro %}
+{% macro n(v, digits=0) %}{% if v is none %}–{% else %}{{ ('%.' ~ digits ~ 'f') | format(v) | replace('.', ',') }}{% endif %}{% endmacro %}
+{% macro clock(t) -%}
+  {%- set day = t | ts('%d.%m.') -%}
+  {{ t | ts('%H:%M') }}{% if day != d.now | ts('%d.%m.') %} <span class="muted">({{ 'morgen' if day == (d.now + 86400) | ts('%d.%m.') else ('gestern' if day == (d.now - 86400) | ts('%d.%m.') else day) }})</span>{% endif %}
+{%- endmacro %}
+{% block content %}
+<div class="card-head">
+  <h1>3D-Drucker</h1>
+  <span class="muted small" id="pr-stamp" data-live>{% if d.found %}{{ d.name }} · {% endif %}Stand {{ d.now | ts('%H:%M:%S') }} · aktualisiert sich alle 10 s</span>
+</div>
+
+{% if err %}
+<section class="card warn"><h2>Home Assistant nicht erreichbar</h2><p class="small">{{ err }}</p></section>
+{% elif not d.found %}
+<section class="card warn">
+  <h2>Kein Drucker gefunden</h2>
+  <p class="small">In Home Assistant ist kein Bambu-Lab-Drucker eingerichtet. Die Seite braucht die Integration
+     <strong>„Bambu Lab“</strong> (über HACS bzw. den Marketplace) mit dem Drucker im LAN-Modus. Gesucht wird nach dem Sensor
+     „Druckfortschritt“ (englisch „Print progress“).</p>
+</section>
+{% else %}
+
+<div id="pr-problems" data-live>
+{% if d.errors %}
+<section class="card warn">
+  <h2>{{ 'Fehler' if d.errors | length == 1 else d.errors | length ~ ' Fehler' }} am Drucker</h2>
+  <ul class="tight">{% for e in d.errors %}<li>{{ e }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+</div>
+
+<div class="pr-top">
+  <section class="card pr-cam-card">
+    <div class="card-head">
+      <h2>Kamera</h2>
+      <span id="pr-light" data-live>
+      {% if d.light %}
+        <span class="seg" role="group" aria-label="Licht im Druckraum">
+          <span class="seg-label">Licht</span>
+          <form method="post" action="{{ url_for('.light', state='on') }}" class="inline" data-fetch>{{ csrf() }}
+            <button class="{{ 'active' if d.light == 'on' }}" aria-pressed="{{ 'true' if d.light == 'on' else 'false' }}">An</button></form>
+          <form method="post" action="{{ url_for('.light', state='off') }}" class="inline" data-fetch>{{ csrf() }}
+            <button class="{{ 'active' if d.light == 'off' }}" aria-pressed="{{ 'true' if d.light == 'off' else 'false' }}">Aus</button></form>
+        </span>
+      {% endif %}
+      </span>
+    </div>
+    <div class="pr-cam" id="pr-cam" data-src="{{ url_for('.camera') }}">
+      <img id="pr-cam-img" alt="Kamerabild aus dem Druckraum" hidden>
+      <p class="pr-cam-msg" id="pr-cam-msg">Kamera wird verbunden …</p>
+    </div>
+  </section>
+
+  <section class="card" id="pr-status" data-live data-layer="{{ d.layer }}" data-layers="{{ d.layers }}" data-status="{{ d.status }}"
+           data-camera="{{ 1 if d.camera else 0 }}"
+           data-cam-msg="{{ 'Der Drucker ist aus.' if not d.online else ('Die Kamera ist am Drucker ausgeschaltet.' if d.camera_off else 'Keine Kamera in Home Assistant.') }}">
+    <div class="card-head">
+      <h2>Auftrag</h2>
+      <span class="tag {{ {'ok': 'add', 'err': 'rem', 'warn': 'warn-tag'}.get(d.tone, 'muted-tag') }}">
+        <span class="dot {{ {'ok': 'up', 'warn': 'mid', 'err': 'bad', 'off': 'off'}.get(d.tone, 'off') }}"></span>{{ d.label }}</span>
+    </div>
+    {% if d.task %}
+    <div class="pr-job">
+      {% if d.cover %}<img class="pr-thumb" src="{{ url_for('.cover', v=d.cover) }}" alt="" loading="lazy">{% endif %}
+      <div class="tl-main">
+        <strong class="pr-task">{{ d.task }}</strong>
+        <div class="small muted">{% if d.active and d.stage_label and d.stage != 'printing' %}{{ d.stage_label }}{% elif d.objects %}{{ d.objects | map('replace', '.stl', '') | join(', ') }}{% else %}{{ d.file }}{% endif %}</div>
+      </div>
+    </div>
+    {% endif %}
+    {% if d.active or d.status == 'finish' %}
+    <div class="pr-progress">
+      <span class="pr-pct">{{ n(d.progress) }}<small> %</small></span>
+      <span class="muted small">{% if d.layers %}Schicht {{ d.layer }} von {{ d.layers }}{% endif %}</span>
+    </div>
+    <div class="meter {{ 'mid' if d.status == 'pause' }}"><i style="width: {{ d.progress or 0 }}%"></i></div>
+    {% elif not d.online %}
+    <p class="muted small">Der Drucker ist aus oder nicht im WLAN.</p>
+    {% else %}
+    <p class="muted small">Gerade läuft kein Druck.</p>
+    {% endif %}
+    <div class="pr-facts">
+      {% if d.active and d.remaining %}<div class="arr-line"><span>Restzeit</span><span>{{ d.remaining | duration }}</span></div>{% endif %}
+      {% if d.active and d.end %}<div class="arr-line"><span>Fertig um</span><span>{{ clock(d.end) }}</span></div>{% endif %}
+      {% if d.start and d.task %}<div class="arr-line"><span>Gestartet</span><span>{{ clock(d.start) }}</span></div>{% endif %}
+      {% if d.online %}
+      <div class="arr-line"><span>Düse</span><span>{{ n(d.nozzle[0]) }} {% if d.nozzle[1] %}<span class="muted">/ {{ n(d.nozzle[1]) }}</span> {% endif %}°C</span></div>
+      <div class="arr-line"><span>Bett</span><span>{{ n(d.bed[0]) }} {% if d.bed[1] %}<span class="muted">/ {{ n(d.bed[1]) }}</span> {% endif %}°C</span></div>
+      {% endif %}
+      {% if d.task and (d.weight or d.length) %}<div class="arr-line"><span>Filament</span><span>{% if d.weight %}{{ n(d.weight, 1) }} g{% endif %}{% if d.weight and d.length %} · {% endif %}{% if d.length %}{{ n(d.length, 1) }} m{% endif %}</span></div>{% endif %}
+      {% if d.plate %}<div class="arr-line"><span>Platte</span><span>{{ d.plate }}</span></div>{% endif %}
+      {% if d.nozzle_size %}<div class="arr-line"><span>Düse</span><span>{{ n(d.nozzle_size, 1) }} mm{% if d.nozzle_type %} · {{ d.nozzle_type }}{% endif %}</span></div>{% endif %}
+      {% if d.active and d.speed %}<div class="arr-line"><span>Tempo</span><span>{{ d.speed }}</span></div>{% endif %}
+      {% if d.task and d.skipped_names %}<div class="arr-line pr-skipped"><span>Übersprungen</span>
+        <span>{{ d.skipped_names | join(', ') }}{% if d.object_count %} <span class="muted">({{ d.skipped | length }} von {{ d.object_count }})</span>{% endif %}</span></div>{% endif %}
+    </div>
+  </section>
+</div>
+
+<div class="pr-mid">
+  <section class="card pr-3d-card">
+    <div class="card-head">
+      <h2>Druck in 3D</h2>
+      <span class="small muted" id="pr-3d-info"></span>
+    </div>
+    <div class="pr-view" data-no-swipe>
+      {% if d.cover %}<img class="pr-view-cover" id="pr-view-cover" src="{{ url_for('.cover', v=d.cover) }}" alt="">{% endif %}
+      <canvas id="pr-canvas" role="img" aria-label="3D-Ansicht der Druckbahnen: ziehen dreht, zwei Finger oder Mausrad zoomen" hidden></canvas>
+    </div>
+    <div class="pr-scrub" id="pr-scrub-row" hidden>
+      <input type="range" id="pr-scrub" min="0" max="1" value="0" aria-label="Schicht ansehen">
+      <button type="button" class="btn small" id="pr-live" hidden>Live</button>
+    </div>
+    <div class="pr-legend small" id="pr-legend" hidden></div>
+    <p class="pr-hint" id="pr-hint" hidden>Ziehen dreht · zwei Finger oder Strg/⌘ + Mausrad zoomen · doppelt tippen setzt zurück</p>
+    <p class="pr-hint" id="pr-live-note" hidden>Der Drucker meldet keine Düsenposition. Sie ist aus Schicht, Fortschritt und Restzeit
+      geschätzt, meist auf etwa eine Sekunde genau – bei schnellen Bahnen kann der Punkt ein Stück vor oder hinter der Düse sein.</p>
+    <div id="pr-model" data-live data-state="{{ model.state }}" data-key="{{ model.key or '' }}" data-ver="{{ model.ver or '' }}"
+         data-skip="{{ skips | tojson | forceescape }}" data-base="{{ url_for('.index') }}modell/">
+      {% if model.state == 'no_code' %}
+        <p class="small muted">Für die 3D-Ansicht holt das Dashboard die Druckdatei vom Drucker. Dafür den
+          <a href="{{ url_for('settings.index') }}#bambu">LAN-Zugangscode eintragen</a>. Bis dahin steht hier das Vorschaubild.</p>
+      {% elif model.state == 'loading' %}
+        <p class="small muted"><span class="spin" aria-hidden="true"></span> Druckdatei wird vom Drucker geholt und zerlegt …</p>
+      {% elif model.state == 'wait' %}
+        <p class="small muted">Der Drucker bereitet vor. Die Druckdatei wird geholt, sobald er druckt.</p>
+      {% elif model.state == 'error' %}
+        <div class="pr-model-err">
+          <p class="small error-text">3D-Ansicht nicht möglich: {{ model.message }}</p>
+          <form method="post" action="{{ url_for('.model_retry') }}" class="inline">{{ csrf() }}<button class="btn small">Erneut versuchen</button></form>
+        </div>
+      {% elif model.state == 'none' %}
+        <p class="small muted">Kein Druckauftrag – nichts zu zeigen.</p>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="card" id="pr-ams" data-live>
+    {% for u in d.ams %}
+    <div class="card-head{{ ' pr-ams-next' if not loop.first }}">
+      <h2>AMS{{ ' ' ~ u.unit if d.ams | length > 1 }}</h2>
+      <span class="small muted">{% if u.humidity is not none %}{{ n(u.humidity) }} % Feuchte{% endif %}{% if u.temp is not none %} · {{ n(u.temp, 1) }} °C{% endif %}</span>
+    </div>
+    {% for s in u.slots %}
+    <div class="arr-line pr-slot">
+      <span><i class="pr-swatch{{ ' empty' if s.empty }}"{% if s.color %} style="--c: {{ s.color }}"{% endif %}></i>
+        <span class="muted pr-slot-n">{{ s.n }}</span> {% if s.empty %}<span class="muted">leer</span>{% else %}{{ s.name }}{% endif %}</span>
+      <span class="small nowrap">{% if s.active %}<span class="tag add">im Druck</span>{% endif %}
+        {% if s.remain is not none %}<span class="pr-remain"><span class="meter small {{ 'bad' if s.remain < 10 else ('mid' if s.remain < 25) }}"><i style="width: {{ s.remain }}%"></i></span>{{ s.remain }} %</span>{% endif %}</span>
+    </div>
+    {% endfor %}
+    {% else %}
+    <h2>Filament</h2>
+    {% endfor %}
+    {% if d.external %}
+    <div class="arr-line pr-slot">
+      <span><i class="pr-swatch"{% if d.external.color %} style="--c: {{ d.external.color }}"{% endif %}></i>
+        <span class="muted pr-slot-n">Ext</span> {{ d.external.name }}</span>
+      <span class="small">{% if d.external.active %}<span class="tag add">im Druck</span>{% endif %}</span>
+    </div>
+    {% elif not d.ams %}
+    <p class="muted small">Kein AMS und keine externe Spule gemeldet.</p>
+    {% endif %}
+  </section>
+</div>
+{% if d.more %}<p class="small muted">Home Assistant kennt noch {{ d.more | length }} weitere(n) Drucker ({{ d.more | join(', ') }}); hier steht nur der erste.</p>{% endif %}
+{% endif %}
+{% endblock %}
+{% block scripts %}
+{% if d.found %}
+<script src="{{ url_for('static', filename='drucker-3d.js') }}?v={{ version }}"></script>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const csrf = document.querySelector('meta[name="csrf-token"]').content;
+
+  // --- Live-Teile alle 10 s austauschen (nur sichtbar und wenn niemand tippt) ---
+  let refreshing = false;
+  async function refresh() {
+    if (refreshing) return;                                   // die letzte Abfrage läuft noch: keine zweite dazu
+    if (document.activeElement?.closest("form") && document.activeElement.tagName !== "BUTTON") return;
+    refreshing = true;
+    const ac = new AbortController(), giveUp = setTimeout(() => ac.abort(), 30000);
+    try {
+      const r = await fetch(location.pathname, {headers: {Accept: "text/html"}, cache: "no-store", signal: ac.signal});
+      if (!r.ok || r.redirected) return;
+      const doc = new DOMParser().parseFromString(await r.text(), "text/html");
+      document.querySelectorAll("[data-live][id]").forEach(el => {
+        const fresh = doc.getElementById(el.id);
+        if (fresh) el.replaceWith(fresh);
+      });
+      update();
+    } catch { /* Netz weg – beim nächsten Mal wieder */ } finally { clearTimeout(giveUp); refreshing = false; }
+  }
+  setInterval(() => { if (!document.hidden) refresh(); }, 10000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+
+  // Licht: ohne Neuladen schalten (die 3D-Ansicht bleibt stehen)
+  document.addEventListener("submit", async (e) => {
+    const f = e.target.closest("form[data-fetch]");
+    if (!f || e.defaultPrevented) return;
+    e.preventDefault();
+    f.querySelectorAll("button").forEach(b => b.disabled = true);
+    try {
+      const r = await fetch(f.action, {method: "POST", headers: {"X-CSRF-Token": csrf, "X-Requested-With": "fetch"}});
+      if (!r.ok) alert((await r.json().catch(() => ({}))).error || "Hat nicht geklappt.");
+    } catch { alert("Keine Verbindung zum Dashboard."); }
+    refresh();
+  });
+
+  // --- Kamera: Bild für Bild über das Dashboard (Home Assistant liefert beim P1S etwa ein Bild pro Sekunde) ---
+  const cam = $("pr-cam"), camImg = $("pr-cam-img"), camMsg = $("pr-cam-msg");
+  let camTimer, camUrl, camFails = 0, camBusy = false;
+  async function camTick() {
+    clearTimeout(camTimer);
+    if (camBusy) return;
+    const s = $("pr-status")?.dataset || {};
+    if (s.camera !== "1") {
+      camImg.hidden = true; camMsg.hidden = false; camMsg.textContent = s.camMsg || "Keine Kamera.";
+      camTimer = setTimeout(camTick, 5000);
+      return;
+    }
+    if (document.hidden) { camTimer = setTimeout(camTick, 1500); return; }
+    camBusy = true;
+    try {
+      const r = await fetch(cam.dataset.src, {cache: "no-store"});
+      if (!r.ok) throw new Error();
+      const url = URL.createObjectURL(await r.blob());
+      await new Promise((ok, bad) => { const t = new Image(); t.onload = ok; t.onerror = bad; t.src = url; });
+      camImg.src = url;
+      if (camUrl) URL.revokeObjectURL(camUrl);
+      camUrl = url;
+      camImg.hidden = false; camMsg.hidden = true; camFails = 0;
+      camTimer = setTimeout(camTick, 1000);
+    } catch {
+      if (++camFails > 2 || camImg.hidden) { camImg.hidden = true; camMsg.hidden = false; camMsg.textContent = "Kein Bild von Home Assistant."; }
+      camTimer = setTimeout(camTick, 4000);
+    } finally {
+      camBusy = false;
+    }
+  }
+  cam.addEventListener("click", () => cam.classList.toggle("full"));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") cam.classList.remove("full"); });
+  camTick();
+
+  // --- 3D-Ansicht ---
+  const canvas = $("pr-canvas"), info = $("pr-3d-info"), scrubRow = $("pr-scrub-row"), scrub = $("pr-scrub"),
+        live = $("pr-live"), legend = $("pr-legend"), cover = $("pr-view-cover");
+  let view = null, follow = true, loading = null, loaded = null;
+  try { view = new PrintView(canvas); } catch (e) { console.warn(e); }
+  if (view) view.onLayer = () => showLayer();
+
+  const mm = (v) => (v ?? 0).toFixed(2).replace(".", ",") + " mm";
+  function liveLayer() {
+    const s = $("pr-status").dataset, n = view.layers, ha = +s.layers || 0, l = +s.layer || 0;
+    if (s.status === "finish") return n;
+    if (!["running", "pause"].includes(s.status) || l < 1) return s.status === "failed" ? Math.min(n, l) - 1 : -1;
+    // Home Assistant zählt ab 1; weicht die Zahl der Schichten ab, anteilig umrechnen
+    return ha && ha !== n ? Math.round((l - 1) * (n - 1) / Math.max(1, ha - 1)) : l - 1;
+  }
+  function label(cur) {
+    const n = view.layers;
+    if (cur >= n) return `Fertig · ${n} Schichten · ${mm(view.z[n - 1])}`;
+    if (cur < 0) return `${n} Schichten · ${mm(view.z[n - 1])} hoch`;
+    return `Schicht ${cur + 1} von ${n} · ${mm(view.z[cur])}`;
+  }
+  function showLayer() {
+    if (!view?.key) return;
+    const nozzle = follow && view.live;
+    const cur = nozzle ? view.liveLayer : follow ? liveLayer() : +scrub.value - 1;
+    if (!nozzle) view.setLayer(cur);
+    if (follow) scrub.value = Math.min(view.layers, cur + 1);
+    info.textContent = (follow ? "" : "Ansicht: ") + label(cur);
+    live.hidden = follow;
+  }
+  scrub.addEventListener("input", () => { follow = false; view.setFollow(false); showLayer(); });
+  live.addEventListener("click", () => { follow = true; view.setFollow(true); showLayer(); });
+
+  // --- Düse live: Schätzung alle 3 s vom Dashboard (das rechnet sie aus den Meldungen in Home Assistant) ---
+  const LIVE_URL = "{{ url_for('.live') }}";
+  let liveBusy = false;
+  async function pollLive() {
+    if (!view?.timed || liveBusy || document.hidden) return;
+    if (!["running", "pause"].includes($("pr-status").dataset.status)) { view.setLive(null); showLayer(); return; }
+    liveBusy = true;
+    try {
+      const r = await fetch(LIVE_URL, {cache: "no-store"});
+      const e = r.ok ? await r.json() : null;
+      if (e && e.key === view.key) {
+        const was = view.live;
+        view.setLive(e.ok ? e : null);
+        $("pr-key-nozzle").hidden = !view.live;
+        $("pr-live-note").hidden = !view.live;
+        if (was !== view.live) showLayer();
+      }
+    } catch { /* nächstes Mal */ } finally {
+      liveBusy = false;
+    }
+  }
+  setInterval(pollLive, 3000);
+  document.addEventListener("visibilitychange", pollLive);
+
+  async function update() {
+    const m = $("pr-model").dataset;
+    if (!view || !view.ok) {
+      if (m.state === "ready") info.textContent = "Dein Browser kann kein WebGL 2 – hier das Vorschaubild.";
+      return;
+    }
+    const want = m.key + "|" + m.ver;                          // neues Modell oder dasselbe in neuerem Format
+    if (m.state === "ready" && m.key && want !== loaded && loading !== want) {
+      loading = want;
+      info.textContent = "3D-Ansicht wird geladen …";
+      try {
+        const meta = await view.load(m.base + m.key, m.ver);
+        loaded = want;
+        canvas.hidden = false;
+        if (cover) cover.hidden = true;
+        scrub.max = view.layers;
+        scrubRow.hidden = false;
+        follow = true;
+        legend.replaceChildren(...meta.tools.map(t => {
+          const el = document.createElement("span");
+          el.innerHTML = `<i class="pr-swatch"></i>`;
+          el.firstChild.style.setProperty("--c", t.color);
+          el.append(` ${t.type || "Filament " + (t.t + 1)}${t.grams ? " · " + t.grams.toFixed(1).replace(".", ",") + " g" : ""}`);
+          return el;
+        }), Object.assign(document.createElement("span"), {className: "pr-key-now", textContent: "aktuelle Schicht"}),
+            Object.assign(document.createElement("span"), {className: "pr-key-ghost", textContent: "kommt noch"}),
+            Object.assign(document.createElement("span"), {className: "pr-key-skip", id: "pr-key-skip", textContent: "übersprungen", hidden: true}),
+            Object.assign(document.createElement("span"), {className: "pr-key-nozzle", id: "pr-key-nozzle", textContent: "Düse & frisch gedruckt (geschätzt)",
+                                                           hidden: !view.live}));
+        legend.hidden = false;
+        $("pr-hint").hidden = false;
+        pollLive();
+      } catch (e) {
+        info.textContent = "3D-Ansicht konnte nicht geladen werden.";
+        console.warn(e);
+        loading = null;
+        return;
+      }
+      loading = null;
+    }
+    if (view.key) {
+      let skips = {};
+      try { skips = JSON.parse(m.skip || "{}"); } catch { /* bleibt leer */ }
+      const n = view.setSkips(skips);
+      const key = $("pr-key-skip");
+      if (key) key.hidden = !n;
+    }
+    showLayer();
+  }
+  update();
+})();
+</script>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Sicherheit · Admin-Dashboard{% endblock %}
+{% block content %}
+{% set high = res.findings | selectattr('sev', 'equalto', 'high') | list %}
+{% set med = res.findings | selectattr('sev', 'equalto', 'medium') | list %}
+<h1>Sicherheits-Check</h1>
+<p class="muted small">Geprüft {{ res.ts | ts }} · täglich automatisch, neue wichtige Funde kommen als Nachricht.</p>
+
+<div class="grid score">
+  <div class="card score-card {{ 'bad' if high else '' }}"><span class="big">{{ high | length }}</span>kritisch</div>
+  <div class="card score-card {{ 'mid' if med else '' }}"><span class="big">{{ med | length }}</span>mittel</div>
+  <div class="card score-card"><span class="big">{{ res.findings | selectattr('sev', 'in', ['low', 'info']) | list | length }}</span>Hinweise</div>
+  <div class="card score-card good"><span class="big">{{ res.ok | length }}</span>in Ordnung</div>
+</div>
+
+{% for e in res.errors %}<div class="flash error">{{ e }}</div>{% endfor %}
+
+{% for f in res.findings %}
+<section class="card finding sev-{{ f.sev }}">
+  <div class="card-head">
+    <div>
+      <span class="tag sev">{{ {'high': 'kritisch', 'medium': 'mittel', 'low': 'Hinweis', 'info': 'Info'}[f.sev] }}</span>
+      <span class="muted small">{{ f.area }}</span>
+      <h2>{{ f.title }}</h2>
+    </div>
+    {% if f.fix %}
+    <form method="post" action="{{ url_for('.fix') }}" {% if f.fix[0] == 'lan_only' %}data-confirm="Nur noch aus dem Heimnetz erreichbar machen? Von unterwegs geht es dann nur noch per VPN."{% endif %}>
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="action" value="{{ f.fix[0] }}"><input type="hidden" name="host" value="{{ f.fix[1] }}">
+      <button class="btn {{ 'primary' if f.sev == 'high' else '' }}" onclick="this.textContent='…'">{{ f.fix[2] }}</button>
+    </form>
+    {% endif %}
+  </div>
+  {% if f.detail %}<p class="small">{{ f.detail }}</p>{% endif %}
+</section>
+{% else %}
+<div class="flash ok">Keine Funde. Alles sieht gut aus.</div>
+{% endfor %}
+
+{% if res.ok %}
+<details class="card">
+  <summary><h2>In Ordnung ({{ res.ok | length }})</h2></summary>
+  <ul class="tight">{% for o in res.ok %}<li>{{ o }}</li>{% endfor %}</ul>
+</details>
+{% endif %}
+{% endblock %}

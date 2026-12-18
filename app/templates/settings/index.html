@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% from "settings/_forms.html" import integration %}
+{% from "_ui.html" import ico %}
+{% block title %}Einstellungen · Admin-Dashboard{% endblock %}
+{% block content %}
+<h1>Einstellungen</h1>
+
+<section class="card">
+  <div class="card-head" id="tools">
+    <h2>Tools</h2>
+    <span class="tag {{ 'add' if tools_on else 'muted-tag' }}">{{ tools_on }} von {{ tools_all }} an</span>
+  </div>
+  <p class="small muted">Welche Tools das Dashboard zeigt. Jedes lässt sich jederzeit ein- und wieder ausschalten;
+     seine Daten bleiben dabei erhalten.</p>
+  <div class="row"><a class="btn primary" href="{{ url_for('setup.tools') }}">Tools verwalten</a></div>
+</section>
+
+<p class="muted">Zugangsdaten für alle Tools. Sie liegen nur im Container (<code>/var/lib/admin-dashboard</code>) und werden nie wieder angezeigt.</p>
+
+{% for name, title in titles.items() %}
+<section class="card">
+  <div class="card-head" id="{{ name }}">
+    <h2>{{ title }}</h2>
+    {% if status[name] %}<span class="tag add">eingerichtet</span>{% else %}<span class="tag muted-tag">nicht eingerichtet</span>{% endif %}
+  </div>
+  {{ integration(name, cfg, status[name]) }}
+</section>
+{% endfor %}
+{% endblock %}

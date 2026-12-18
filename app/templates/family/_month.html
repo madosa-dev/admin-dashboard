@@ -1,0 +1,23 @@
+{# Monatsraster – genutzt von der Kalender-Seite (Tage antippbar) und der Startseite (Tage verlinken auf den Kalender) #}
+{% macro month_grid(weeks, weekdays, weeks_n, title, selected='', link='') %}
+  <div class="cal-grid" role="grid" aria-label="{{ title }}" style="--weeks: {{ weeks_n }}">
+    {% for wd in weekdays %}<div class="cal-wd wd-{{ loop.index0 }}{{ ' we' if loop.index > 5 }}" role="columnheader">{{ wd }}</div>{% endfor %}
+    {% for week in weeks %}{% for d in week %}
+    {% set closed = d.kita and not d.weekend %}
+    {% if link %}<a href="{{ link ~ '?m=' ~ d.date.strftime('%Y-%m') ~ '&d=' ~ d.date.isoformat() }}"{% else %}<button type="button"{% endif %} role="gridcell" data-day="{{ d.date.isoformat() }}"
+            class="cal-day wd-{{ loop.index0 }}{{ ' out' if not d.in_month }}{{ ' today' if d.today }}{{ ' we' if d.weekend }}{{ ' kita' if closed }}{{ ' public' if d.public }}{{ ' school' if d.school }}{{ ' sel' if d.date.isoformat() == selected }}">
+      <span class="cal-top">
+        <span class="cal-num">{{ d.date.day }}</span>
+        {% if d.att %}<span class="cal-kids" role="img" aria-label="In der Kita: {{ d.att | map(attribute='who') | join(', ') }}">{% for a in d.att %}<i style="--kid: {{ a.color }}"></i>{% endfor %}</span>{% endif %}
+      </span>
+      {% if closed %}<span class="cal-tag kita">Kita zu</span>
+      {% elif d.public %}<span class="cal-tag public">{{ d.public[0] }}</span>
+      {% elif d.school_label and not d.weekend %}<span class="cal-tag school">{{ d.school_label }}</span>{% endif %}
+      <span class="cal-evs">
+        {% for e in d.events %}<span class="cal-ev"><i style="background: {{ e.color or 'var(--muted)' }}"></i><span>{{ e.time ~ ' ' if e.time }}{{ e.title }}</span></span>{% endfor %}
+      </span>
+      <span class="cal-more" hidden></span>
+    {% if link %}</a>{% else %}</button>{% endif %}
+    {% endfor %}{% endfor %}
+  </div>
+{% endmacro %}

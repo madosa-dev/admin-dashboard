@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="de" data-mode="{{ 'dark' if look.mode == 'dark' else 'light' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  {% with mode = look.mode, colors = look.colors %}{% include "_mode.html" %}{% endwith %}
+  <title>Tonie-Hitliste</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧸</text></svg>">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='family-icon.png') }}?v={{ version }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ version }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='family.css') }}?v={{ version }}">
+</head>
+<body class="family shop-page tonie-page rank-page theme-{{ look.theme }}">
+{% from "family/_icons.html" import icon %}
+
+{# Adresse der Hitliste mit geänderter Auswahl; die Vorgaben (30 Tage, nach Häufigkeit, alle Boxen) stehen nicht in der Adresse #}
+{% macro to(z, n, b) %}{{ url_for('tonies.ranking', zeit=(z if z != '30' else none), nach=('lang' if n == 'lang' else none), box=(b or none)) }}{% endmacro %}
+
+{% macro pic(r) %}<span class="tn-pic rk-pic">{% if r.image %}<img src="{{ r.image }}" alt="" width="56" height="56" loading="lazy" decoding="async" referrerpolicy="no-referrer">{% else %}{{ icon('tonie') }}{% endif %}</span>{% endmacro %}
+
+<header class="shop-head">
+  <a class="ibtn" href="{{ url_for('tonies.index') }}" aria-label="Zurück zu den Tonies">{{ icon('left') }}</a>
+  <h1>{{ icon('star') }}<span>Hitliste</span></h1>
+  {% if is_admin() %}<a class="ibtn" href="{{ url_for('tonies.settings') }}" aria-label="Einrichten">{{ icon('sliders') }}</a>{% endif %}
+</header>
+
+<main class="shop-main tn-main rk-main">
+  {% if counted and error %}
+  <p class="shop-note rk-warn" role="status">{{ icon('cloudoff') }}<span>Home Assistant war gerade nicht erreichbar – Stand von {{ stand | ts('%H:%M') }} Uhr.</span></p>
+  {% endif %}
+
+  {% if counted %}
+  <nav class="rk-chips" aria-label="Zeitraum">
+    {% for id, label in periods %}<a class="rk-chip" href="{{ to(id, by, box) }}"{% if id == zeit %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
+  </nav>
+  {% if boxes | length > 1 %}
+  <nav class="rk-chips" aria-label="Toniebox">
+    <a class="rk-chip" href="{{ to(zeit, by, '') }}"{% if not box %} aria-current="true"{% endif %}>Alle Boxen</a>
+    {% for id, label in boxes %}<a class="rk-chip" href="{{ to(zeit, by, id) }}"{% if id == box %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
+  </nav>
+  {% endif %}
+  {% endif %}
+
+  {% for title, where in running %}
+  <p class="rk-live"><span class="rk-dot" aria-hidden="true"></span><span>Läuft gerade: <b>{{ title }}</b>{% if where %} · {{ where }}{% endif %}</span></p>
+  {% endfor %}
+
+  {% if top %}
+  <p class="tn-lead"><span>{{ total_n }}× gehört · {{ total_time }}</span>
+    <a class="text-btn" href="{{ to(zeit, 'oft' if by == 'lang' else 'lang', box) }}">{{ 'Nach Häufigkeit ordnen' if by == 'lang' else 'Nach Hörzeit ordnen' }}</a></p>
+  <ol class="tile rk-list" id="top">
+    {% for r in top %}
+    <li class="rk-row">
+      <span class="rk-no{% if loop.index <= 3 %} top{% endif %}" aria-hidden="true">{{ loop.index }}</span>
+      {{ pic(r) }}
+      <span class="rk-txt">
+        {% if r.series or r.live %}<span class="tn-over">{% if r.series %}<small class="tn-series">{{ r.series }}</small>{% endif %}{% if r.live %}<span class="tn-new">läuft</span>{% endif %}</span>{% endif %}
+        <b class="tn-title">{{ r.title }}</b>
+        <span class="rk-bar" aria-hidden="true"><i style="width: {{ r.pct }}%"></i></span>
+        <span class="tn-meta rk-meta"><span class="rk-facts">{% for x in r.facts %}<span>{{ x }}</span>{% endfor %}</span></span>
+      </span>
+      <b class="rk-val{% if by == 'lang' %} long{% endif %}">{{ r.big }}</b>
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p class="empty tn-empty">{% if not ha_ok %}Die Hitliste braucht Home Assistant mit der Integration „Toniebox“.
+    {% elif not counted %}{% if error %}Noch nichts gezählt: {{ error }}{% else %}Noch nichts gezählt – in ein paar Minuten steht hier, was gehört wird.{% endif %}
+    {% else %}In dieser Zeit wurde nichts gehört.{% endif %}</p>
+  {% endif %}
+
+  {% if rest and counted %}
+  <details class="tn-wrapped rk-rest">
+    <summary><span>In dieser Zeit nicht gehört</span><span class="n">· {{ rest | length }}</span>{{ icon('down', 'tn-chev') }}</summary>
+    <ul class="tile rk-list">
+      {% for r in rest %}
+      <li class="rk-row">
+        {{ pic(r) }}
+        <span class="rk-txt">
+          {% if r.series %}<span class="tn-over"><small class="tn-series">{{ r.series }}</small></span>{% endif %}
+          <b class="tn-title">{{ r.title }}</b>
+          <span class="tn-meta">{% if r.live %}steht gerade auf der Box{% elif r.when %}zuletzt {{ r.when }}{% else %}noch nie gezählt{% endif %}</span>
+        </span>
+      </li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+
+  {% if counted %}
+  <p class="rk-note">Gezählt wird seit dem {{ since }}. Als gehört zählt, was mindestens {{ 'eine Minute' if min_seconds == 60 else (min_seconds ~ ' Sekunden') }} lief.
+     Kurz abgehoben und binnen {{ gap_minutes }} Minuten wieder draufgestellt bleibt dasselbe Mal. Die Hörzeit ist die Zeit, in der die Box wirklich gespielt hat.</p>
+  {% endif %}
+</main>
+</body>
+</html>

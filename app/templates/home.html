@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% from "_ui.html" import ico, tool_ico %}
+{% block main_class %}container wide{% endblock %}
+{% block content %}
+<h1>Übersicht</h1>
+
+{% if new_tools %}
+<p class="flash ok" role="status">{{ ico('check') }}<span>Neu seit dem letzten Update: {% for t in new_tools %}<a href="{{ url_for('setup.tool', slug=t.slug) }}">{{ t.name }}</a>{{ ', ' if not loop.last }}{% endfor %}.
+  Antippen zeigt, was es bringt – einschalten oder ausgeschaltet lassen.</span></p>
+{% endif %}
+{% if not nav_groups %}
+<section class="card">
+  <h2>Noch kein Tool eingeschaltet</h2>
+  <p class="muted">Das Dashboard zeigt nur, was du haben möchtest. Jedes Tool stellt sich auf einer eigenen Seite vor.</p>
+  <div class="row"><a class="btn primary" href="{{ url_for('setup.tools') }}">Tools ansehen</a></div>
+</section>
+{% elif attention %}
+<section class="card lage" aria-labelledby="lage-h">
+  <h2 id="lage-h">Braucht Aufmerksamkeit <span class="count">{{ attention | length }}</span></h2>
+  <ul class="tool-list">
+  {% for t, s in attention %}
+    <li><a class="tool-row" href="{{ url_for(t.endpoint) }}">
+      <span class="tool-ico tone-{{ s.tone }}">{{ ico('alert') }}</span>
+      <span class="tool-main"><b>{{ t.name }}</b></span>
+      <span class="tool-status tone-{{ s.tone }}">{{ s.text }}</span>
+      {{ ico('chevron', 'chev') }}
+    </a></li>
+  {% endfor %}
+  </ul>
+</section>
+{% else %}
+<p class="lage-ok">{{ ico('check') }}<span>Alles in Ordnung. Nichts wartet auf dich.</span></p>
+{% endif %}
+
+<div class="overview">
+  {% for group, items in nav_groups %}
+  <section class="card">
+    <h2>{{ group }}</h2>
+    <ul class="tool-list">
+    {% for t in items %}{% set s = status[t.slug] %}
+      <li><a class="tool-row" href="{{ url_for(t.endpoint) }}">
+        <span class="tool-ico">{{ tool_ico(t.slug) }}</span>
+        <span class="tool-main"><b>{{ t.name }}</b><small>{{ t.description }}</small></span>
+        <span class="tool-status tone-{{ s.tone or 'none' }}">{% if s.tone in ('ok', 'warn', 'err') %}<i class="dot {{ {'ok': 'up', 'warn': 'mid', 'err': 'bad'}[s.tone] }}"></i>{% endif %}{{ s.text }}</span>
+        {{ ico('chevron', 'chev') }}
+      </a></li>
+    {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+  {% if tool_on('family') %}
+  <section class="card memory-tile" id="memory-tile" hidden>
+    <img id="mt-img" alt="Foto-Rückblick" onerror="document.getElementById('memory-tile').hidden=true">
+    <div class="mem-caption">{{ ico('image') }}<span id="mt-cap"></span></div>
+  </section>
+  {% endif %}
+</div>
+{% if off and nav_groups %}<p class="home-more">{{ off }} {{ 'weiteres Tool ist' if off == 1 else 'weitere Tools sind' }} ausgeschaltet.
+  <a href="{{ url_for('setup.tools') }}">Tools verwalten</a></p>{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if tool_on('family') %}
+<script>
+  fetch("{{ url_for('family.memories_json') }}").then(r => r.ok ? r.json() : []).then(mem => {
+    const photos = mem.flatMap(m => m.photos.map(id => ({id, y: m.years_ago})));
+    if (!photos.length) return;
+    const tile = document.getElementById("memory-tile"), img = document.getElementById("mt-img"), cap = document.getElementById("mt-cap");
+    let i = 0;
+    const show = () => { const p = photos[i % photos.length]; img.src = "{{ url_for('family.photo', asset_id='X') }}".replace("X", p.id);
+      cap.textContent = "Heute vor " + p.y + (p.y === 1 ? " Jahr" : " Jahren"); i++; };
+    show(); tile.hidden = false;
+    if (photos.length > 1) setInterval(show, 8000);
+  }).catch(() => {});
+</script>
+{% endif %}
+{% endblock %}

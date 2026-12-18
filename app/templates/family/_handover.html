@@ -1,0 +1,69 @@
+{# „Wer bringt, wer holt“ – zwei Knöpfe je Kita-Tag; Antippen klappt die Personen zur Auswahl auf.
+   row(tag, eintrag): Markup für einen Tag.  script(people): einmal je Seite, verdrahtet alle Zeilen. #}
+{% macro row(day, h) -%}
+<div class="handover" data-date="{{ day.isoformat() }}">
+  {% for role, verb in [('bring', 'bringt'), ('pick', 'holt')] %}
+  <button type="button" class="ho-btn{{ ' unset' if not h[role] }}" data-role="{{ role }}" data-who="{{ h[role] }}" aria-expanded="false"
+          aria-label="{{ 'Wer bringt' if role == 'bring' else 'Wer holt ab' }}"><small>{{ verb }}</small><b>{{ h[role] or '?' }}</b></button>
+  {% endfor %}
+  <div class="ho-choose" hidden></div>
+</div>
+{%- endmacro %}
+
+{% macro script(people) -%}
+<script>
+  (() => {
+    const PEOPLE = {{ people | tojson }}, URL_SET = "{{ url_for('family.handover_set') }}", TOKEN = "{{ csrf_token() }}";
+    // Das Tagesbild zeigt dieselben Namen (nur zum Ansehen) – mitziehen
+    const mirror = (date, state) => document.querySelectorAll(`.day-ho[data-date="${date}"] [data-role]`).forEach(el => {
+      const who = state[el.dataset.role] || "";
+      el.classList.toggle("unset", !who); el.querySelector("b").textContent = who || "?"; el.querySelector("i").textContent = who.slice(0, 1) || "?";
+    });
+    const paint = (box, state) => {
+      box.querySelectorAll(".ho-btn").forEach(b => {
+        const who = state[b.dataset.role] || "";
+        b.dataset.who = who; b.classList.toggle("unset", !who); b.querySelector("b").textContent = who || "?";
+      });
+      mirror(box.dataset.date, state);
+    };
+    const close = box => { box.querySelector(".ho-choose").hidden = true;
+      box.querySelectorAll(".ho-btn").forEach(b => { b.classList.remove("on"); b.setAttribute("aria-expanded", "false"); }); };
+    document.querySelectorAll(".handover").forEach(box => {
+      const choose = box.querySelector(".ho-choose");
+      box.querySelectorAll(".ho-btn").forEach(btn => btn.addEventListener("click", () => {
+        const wasOpen = btn.classList.contains("on");
+        close(box);
+        if (wasOpen) return;
+        btn.classList.add("on"); btn.setAttribute("aria-expanded", "true");
+        const chip = (label, who) => { const c = document.createElement("button"); c.type = "button"; c.className = "ho-chip";
+          c.textContent = label; c.classList.toggle("cur", who === btn.dataset.who); c.dataset.who = who; return c; };
+        choose.replaceChildren(...PEOPLE.map(p => chip(p, p)), chip("offen", ""));
+        if (!PEOPLE.length) choose.textContent = "Noch niemand eingetragen – im Kalender unter „Bringen & Abholen“.";
+        choose.dataset.role = btn.dataset.role; choose.hidden = false;
+      }));
+      choose.addEventListener("click", async e => {
+        const c = e.target.closest(".ho-chip"); if (!c) return;
+        const role = choose.dataset.role;
+        const before = Object.fromEntries([...box.querySelectorAll(".ho-btn")].map(b => [b.dataset.role, b.dataset.who]));
+        paint(box, {...before, [role]: c.dataset.who});
+        close(box);
+        try {
+          const r = await fetch(URL_SET, {method: "POST", headers: {"X-CSRF-Token": TOKEN, "Accept": "application/json"},
+                                        body: new URLSearchParams({date: box.dataset.date, role, who: c.dataset.who})});
+          if (!r.ok) throw new Error(r.status);
+          paint(box, await r.json());
+        } catch (err) {     // nicht gespeichert: alten Stand wieder zeigen und kurz rot markieren
+          paint(box, before); box.classList.add("failed"); setTimeout(() => box.classList.remove("failed"), 2500);
+        }
+      });
+    });
+    // Stand von anderen Geräten übernehmen (live.json) – nicht, während jemand gerade auswählt
+    window.applyHandover = map => {
+      Object.entries(map).forEach(([date, state]) => mirror(date, state));
+      document.querySelectorAll(".handover").forEach(box => {
+        if (map[box.dataset.date] && box.querySelector(".ho-choose").hidden) paint(box, map[box.dataset.date]);
+      });
+    };
+  })();
+</script>
+{%- endmacro %}

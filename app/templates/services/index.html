@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% from "_ui.html" import ico %}
+{% block title %}Dienste · Admin-Dashboard{% endblock %}
+{% block main_class %}container wide{% endblock %}
+{% block content %}
+<h1>Dienste</h1>
+
+<section class="card highlight">
+  <h2>Neuen Dienst veröffentlichen</h2>
+  <form method="post" action="{{ url_for('.new') }}" class="new-service">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <div class="row">
+      <label class="grow">Adresse
+        <span class="row tight">
+          <input name="sub" placeholder="{{ 'cloud' if zones_list else 'cloud.example.de' }}" required>
+          {% if zones_list %}<span class="muted">.</span>
+          <select name="zone">{% for z in zones_list %}<option>{{ z }}</option>{% endfor %}</select>{% endif %}
+        </span>
+      </label>
+    </div>
+    <div class="row">
+      {% if guests %}
+      <label class="grow">Ziel-Container
+        <select name="target" id="target">
+          <option value="">– andere Adresse –</option>
+          {% for g in guests %}<option value="{{ g.ip }}">{{ g.name }} ({{ g.ip }}){{ '' if g.status == 'running' else ' – gestoppt' }}</option>{% endfor %}
+        </select>
+      </label>
+      {% endif %}
+      <label class="grow" id="host-wrap">Andere IP/Host <input name="host" placeholder="192.168.178.x"></label>
+      <label>Port <input name="port" placeholder="8080" size="6" required></label>
+      <label>Protokoll <select name="scheme"><option>http</option><option>https</option></select></label>
+    </div>
+    <div class="row">
+      <label class="check"><input type="checkbox" name="ssl" value="1" checked> SSL-Zertifikat (Let's Encrypt) &amp; HTTPS erzwingen</label>
+      <label class="check"><input type="checkbox" name="websockets" value="1" checked> Websockets erlauben</label>
+    </div>
+    <p class="small muted">Ablauf: {% if ionos_ok %}DNS-Eintrag bei IONOS anlegen → DynDNS + FRITZ!Box aktualisieren → {% endif %}Proxy Host im Proxy Manager → Zertifikat.
+       Dauert etwa 20–60 Sekunden.</p>
+    <button class="btn primary" onclick="this.textContent='Wird eingerichtet …'">Veröffentlichen</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Alle Dienste <span class="count">{{ rows | length }}</span></h2>
+  <div class="table-wrap">
+  <table class="table rows-m">
+    <thead><tr><th></th><th>Adresse</th><th>Ziel</th><th>SSL</th><th class="hide-m">DynDNS</th><th></th></tr></thead>
+    <tbody>
+    {% for h in rows %}
+      <tr class="{{ 'muted' if not h.enabled }}">
+        <td class="lead"><span class="dot {{ 'up' if h.enabled and (h.meta or {}).get('nginx_online', true) else ('bad' if h.enabled else 'off') }}"
+                  title="{{ 'aktiv' if h.enabled else 'deaktiviert' }}{{ ' · Nginx-Fehler: ' ~ h.meta.nginx_err if h.meta and h.meta.nginx_err }}"></span></td>
+        <td>{% for d in h.domain_names %}<a href="{{ 'https' if h.certificate_id else 'http' }}://{{ d }}" target="_blank" rel="noopener">{{ d }}</a><br>{% endfor %}
+            {% if h.access_list_id and h.access_list_id == lan_list_id %}<span class="tag add" title="Nur Heimnetz und eigene Internet-Adresse">{{ ico('home') }} nur von zu Hause</span>{% elif h.access_list_id %}<span class="tag add" title="Im Proxy Manager ist eine eigene Zugriffsliste hinterlegt">{{ ico('lock') }} eigene Zugriffsliste</span>{% else %}<span class="tag muted-tag">{{ ico('globe') }} öffentlich</span>{% endif %}</td>
+        <td class="small">{% if h.guest %}<strong>{{ h.guest.name }}</strong> {% if h.guest.status != 'running' %}<span class="tag rem">gestoppt</span>{% endif %}<br>{% endif %}
+            <span class="mono muted">{{ h.forward_scheme }}://{{ h.forward_host }}:{{ h.forward_port }}</span></td>
+        <td class="small">
+          {% if h.certificate_id and h.days is not none %}
+            <span class="{{ 'error-text' if h.days < 7 else ('warn-text' if h.days < 14 else '') }}">{{ ico('lock') }} noch {{ h.days }} Tage</span>
+          {% elif h.certificate_id %}{{ ico('lock') }}
+          {% else %}
+            <form method="post" action="{{ url_for('.cert', host_id=h.id) }}" class="inline">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <button class="btn small" onclick="this.textContent='…'">Zertifikat anfordern</button></form>
+          {% endif %}
+        </td>
+        <td class="hide-m">{{ '✓' if h.in_dyndns else '–' }}</td>
+        <td class="right nowrap acts">
+          <form method="post" action="{{ url_for('.access', host_id=h.id) }}" class="inline"
+                {% if h.access_list_id %}data-confirm="{{ h.domain_names[0] }} wieder aus dem Internet erreichbar machen? Die Zugriffsliste wird von diesem Dienst entfernt."{% endif %}>
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="lan" value="{{ '0' if h.access_list_id else '1' }}">
+            <button class="btn ghost small">{{ 'Öffentlich machen' if h.access_list_id else 'Nur Heimnetz' }}</button></form>
+          <form method="post" action="{{ url_for('.toggle', host_id=h.id) }}" class="inline">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="enabled" value="{{ '0' if h.enabled else '1' }}">
+            <button class="btn ghost small">{{ 'Deaktivieren' if h.enabled else 'Aktivieren' }}</button></form>
+          <form method="post" action="{{ url_for('.delete', host_id=h.id) }}" class="inline delete-form"
+                data-confirm="Proxy Host {{ h.domain_names | join(', ') }} löschen?">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+            <label class="check small" title="Domain auch aus DynDNS nehmen"><input type="checkbox" name="dyndns" value="1"> + DynDNS</label>
+            <button class="btn ghost small danger">Löschen</button></form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="muted">Noch keine Proxy Hosts.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+  const t = document.getElementById("target"), w = document.getElementById("host-wrap");
+  if (t) { const upd = () => (w.hidden = !!t.value); t.addEventListener("change", upd); upd(); }
+</script>
+{% endblock %}

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "setup/_wizard.html" import progress, back %}
+{% from "settings/_forms.html" import integration %}
+{% from "_ui.html" import ico %}
+{% block title %}Benachrichtigungen · Einrichten{% endblock %}
+{% block main_class %}container wiz{% endblock %}
+{% block content %}
+{{ progress(wiz) }}
+<header class="wiz-hero">
+  <span class="wiz-ico">{{ ico('bell') }}</span>
+  <div><p class="wiz-kicker">Grundlage</p><h1>Benachrichtigungen</h1></div>
+  {% if ok %}<span class="tag add">eingerichtet</span>{% else %}<span class="tag muted-tag">nicht eingerichtet</span>{% endif %}
+</header>
+<p class="wiz-about">Viele Tools melden sich von selbst, wenn etwas ist: ein Dienst fällt aus, ein Backup fehlt, eine Frist läuft ab,
+   ein Film ist fertig. Dafür braucht das Dashboard einen Weg aufs Handy. Am einfachsten ist die kostenlose App <b>ntfy</b>;
+   wer n8n oder Ähnliches hat, nimmt einen Webhook. Ohne Benachrichtigungen funktioniert alles – du musst dann nur selbst nachsehen.</p>
+
+<section class="card">
+  <div class="card-head"><h2>{{ title }}</h2></div>
+  {{ integration('notify', cfg, ok, request.path) }}
+</section>
+
+<div class="wiz-nav">
+  {{ back(wiz) }}
+  <a class="btn {{ 'primary' if ok }}" href="{{ wiz.next }}">{{ 'Weiter' if ok else 'Überspringen' }}{{ ico('chevron') }}</a>
+</div>
+{% endblock %}

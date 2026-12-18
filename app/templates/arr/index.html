@@ -1,0 +1,231 @@
+{% extends "base.html" %}
+{% block title %}Arr · Admin-Dashboard{% endblock %}
+{% block main_class %}container wide{% endblock %}
+{% macro csrf() %}<input type="hidden" name="_csrf" value="{{ csrf_token() }}">{% endmacro %}
+{% macro proto(p) %}{% if p == 'usenet' %}<span class="tag muted-tag">Usenet</span>{% elif p == 'torrent' %}<span class="tag muted-tag">Torrent</span>{% endif %}{% endmacro %}
+{% block content %}
+<div class="card-head">
+  <h1>Arr</h1>
+  <span class="muted small" id="arr-stamp" data-live>Stand {{ d.now | ts('%H:%M:%S') }} · aktualisiert sich alle 20 s</span>
+</div>
+
+<div id="arr-problems" data-live>
+{% if d.problems %}
+<section class="card warn">
+  <h2>{{ d.problems | length }} {{ 'Problem' if d.problems | length == 1 else 'Probleme' }}</h2>
+  <ul class="tight">{% for p in d.problems %}
+    <li><strong>{{ p.app }}:</strong> <span class="{{ 'error-text' if p.level == 'error' }}">{{ p.message }}</span></li>{% endfor %}</ul>
+</section>
+{% endif %}
+</div>
+
+<div class="grid" id="arr-status" data-live>
+  <section class="card stat-card">
+    <h2>Speicher</h2>
+    {% if d.disk %}
+      {% set used = d.disk.total - d.disk.free %}{% set pct = used / d.disk.total * 100 %}
+      <div class="meter-row"><span>Medien</span>
+        <div class="meter {{ 'bad' if d.disk.free < d.cfg.disk_warn_gb * 1073741824 else ('mid' if pct >= 80 else '') }}"><i style="width: {{ pct }}%"></i></div>
+        <span>{{ d.disk.free | size }} frei</span></div>
+      <p class="small muted">{{ used | size }} von {{ d.disk.total | size }} belegt ({{ pct | round | int }} %)</p>
+    {% else %}<p class="muted small">Kommt von Radarr oder Sonarr.</p>{% endif %}
+    {% if d.counts %}<p class="small">{{ d.counts.movies }} Filme · {{ d.counts.series }} Serien · {{ d.counts.episodes }} Folgen in Jellyfin</p>{% endif %}
+  </section>
+
+  <section class="card stat-card">
+    <h2>Laden</h2>
+    {% if d.has.sabnzbd %}
+    <div class="arr-line">
+      <span><strong>Usenet</strong> <span class="muted small">SABnzbd</span></span>
+      {% if d.sab %}
+        <span class="small">{% if d.sab.paused %}<span class="tag muted-tag">pausiert</span>{% elif d.sab.count %}↓ {{ d.sab.speed | size }}/s · {{ d.sab.count }} in der Warteschlange{% else %}<span class="muted">nichts zu tun</span>{% endif %}</span>
+        <form method="post" action="{{ url_for('.sab_action', action='resume' if d.sab.paused else 'pause') }}" class="inline">{{ csrf() }}
+          <button class="btn small">{{ 'Weiter' if d.sab.paused else 'Pause' }}</button></form>
+      {% else %}<span class="error-text small">nicht erreichbar</span>{% endif %}
+    </div>
+    {% endif %}
+    {% if d.torrents %}
+    <div class="arr-line" id="arr-torrent-switch">
+      <span><strong>Torrents nutzen</strong>
+        <span class="muted small">{% if d.torrents == 'off' %}aus – nur Usenet{% elif d.torrents == 'mixed' %}nur in einer App an{% else %}an{% endif %}</span></span>
+      <span class="seg">
+        <form method="post" action="{{ url_for('.torrents_switch', state='on') }}" class="inline"
+              data-confirm="Torrents wieder einschalten? Radarr und Sonarr dürfen dann wieder Torrents nutzen, angehaltene Torrents laufen weiter.">{{ csrf() }}
+          <button class="{{ 'active' if d.torrents == 'on' }}" {{ 'disabled' if d.torrents == 'on' }} aria-pressed="{{ 'true' if d.torrents == 'on' else 'false' }}">An</button></form>
+        <form method="post" action="{{ url_for('.torrents_switch', state='off') }}" class="inline"
+              data-confirm="Torrents ganz ausschalten? Radarr und Sonarr laden dann nur noch über Usenet, laufende Torrents werden angehalten.">{{ csrf() }}
+          <button class="{{ 'active' if d.torrents == 'off' }}" {{ 'disabled' if d.torrents == 'off' }} aria-pressed="{{ 'true' if d.torrents == 'off' else 'false' }}">Aus</button></form>
+      </span>
+    </div>
+    {% endif %}
+    {% if d.torrents != 'off' %}
+    <div class="arr-line">
+      <span><strong>Torrents</strong> <span class="muted small">qBittorrent</span></span>
+      {% if d.qbit %}
+        <span class="small">
+          {% if d.qbit.connection == 'connected' %}<span class="tag add">VPN · Port offen</span>
+          {% elif d.qbit.connection == 'firewalled' %}<span class="tag muted-tag">VPN · Port zu</span>
+          {% else %}<span class="tag rem">keine Verbindung</span>{% endif %}
+          ↓ {{ d.qbit.dl | size }}/s · ↑ {{ d.qbit.up | size }}/s{% if d.qbit.active %} · {{ d.qbit.active }} aktiv{% endif %}</span>
+        {% if d.qbit.active or not d.qbit.stopped %}
+        <form method="post" action="{{ url_for('.qbit_action', action='stop') }}" class="inline" data-confirm="Alle Torrents anhalten?">{{ csrf() }}
+          <button class="btn small">Pause</button></form>
+        {% else %}
+        <form method="post" action="{{ url_for('.qbit_action', action='start') }}" class="inline">{{ csrf() }}
+          <button class="btn small">Weiter</button></form>
+        {% endif %}
+      {% elif d.has.qbit %}<span class="error-text small">nicht erreichbar</span>
+      {% else %}<span class="muted small">Für VPN-Status: <a href="{{ url_for('settings.index') }}#arr">Zugang eintragen</a></span>{% endif %}
+    </div>
+    {% endif %}
+  </section>
+
+  <section class="card stat-card">
+    <h2>Apps</h2>
+    {% for a in d.apps %}
+    <div class="arr-line">
+      <span><span class="dot {{ 'off' if not a.configured else ('bad' if a.error else 'up') }}"></span>
+        {% if a.url %}<a href="{{ a.url }}" target="_blank" rel="noopener">{{ a.name }}</a>{% else %}{{ a.name }}{% endif %}</span>
+      <span class="small {{ 'error-text' if a.error else 'muted' }}">{% if not a.configured %}ohne Zugang{% elif a.error %}Fehler{% else %}{{ a.version }}{% endif %}</span>
+    </div>
+    {% endfor %}
+  </section>
+</div>
+
+{% if d.has.seerr %}
+<section class="card">
+  <div class="card-head"><h2>Anfragen <span class="count">{{ d.pending | length }} offen</span></h2>
+    <a class="small" href="{{ (d.apps | selectattr('key', 'equalto', 'seerr') | first).url }}/requests" target="_blank" rel="noopener">in Seerr öffnen</a></div>
+  {% for r in d.pending %}
+  <div class="timeline-row">
+    {% if r.poster %}<img class="arr-poster" src="{{ r.poster }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span class="arr-poster"></span>{% endif %}
+    <div class="tl-main"><strong>{{ r.title }}</strong>{% if r.year %} <span class="muted">({{ r.year }})</span>{% endif %}
+      <div class="small muted">{{ 'Serie' if r.type == 'tv' else 'Film' }}{% if r.seasons %} · Staffel {{ r.seasons | join(', ') }}{% endif %}{% if r.is4k %} · 4K{% endif %}
+        · von {{ r.by }} · {{ r.created | ago }}</div></div>
+    <div class="nowrap">
+      <form method="post" action="{{ url_for('.request_action', rid=r.id, action='approve') }}" class="inline">{{ csrf() }}
+        <input type="hidden" name="title" value="{{ r.title }}"><button class="btn small primary">Freigeben</button></form>
+      <form method="post" action="{{ url_for('.request_action', rid=r.id, action='decline') }}" class="inline" data-confirm="{{ r.title }} ablehnen?">{{ csrf() }}
+        <input type="hidden" name="title" value="{{ r.title }}"><button class="btn small ghost danger">Ablehnen</button></form>
+    </div>
+  </div>
+  {% else %}
+  <p class="muted small">Keine offenen Anfragen.</p>
+  {% endfor %}
+  {% if d.recent %}
+  <h3 class="mt">Zuletzt</h3>
+  {% for r in d.recent %}
+  <div class="arr-line small">
+    <span>{{ r.title }}{% if r.year %} <span class="muted">({{ r.year }})</span>{% endif %} <span class="muted">· {{ r.by }} · {{ r.created | ago }}</span></span>
+    {% set ms = {2: 'wartet', 3: 'wird geladen', 4: 'teilweise da', 5: 'verfügbar'}.get(r.media_status) %}
+    <span class="tag {{ 'add' if r.media_status == 5 else ('rem' if r.status in (3, 4) else 'muted-tag') }}">{{ {3: 'abgelehnt', 4: 'fehlgeschlagen'}.get(r.status) or ms or 'freigegeben' }}</span>
+  </div>
+  {% endfor %}
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="card" id="arr-queue" data-live>
+  <h2>Downloads <span class="count">{{ d.queue | length }}</span></h2>
+  {% for q in d.queue %}
+  <div class="timeline-row">
+    <div class="tl-main"><strong>{{ q.title }}</strong>{% if q.sub %} <span class="muted small">{{ q.sub }}</span>{% endif %} {{ proto(q.protocol) }}
+      <div class="meter-row"><div class="meter {{ 'bad' if q.problem }}"><i style="width: {{ q.pct }}%"></i></div>
+        <span class="small">{{ q.pct }} % · {{ q.left | size }} übrig{% if q.eta %} · noch {{ (q.eta - d.now) | duration }}{% endif %}</span></div>
+      {% if q.problem %}<div class="small error-text">{{ q.problem }}</div>
+      {% elif q.state == 'importPending' %}<div class="small muted">Wird in die Bibliothek übernommen …</div>{% endif %}
+      <div class="small muted" title="{{ q.release }}">{{ q.release[:90] }}{{ '…' if q.release | length > 90 }}</div></div>
+    <form method="post" action="{{ url_for('.queue_remove', app=q.app, qid=q.id) }}" class="inline"
+          data-confirm="{{ q.title }}: Download entfernen, Release sperren und ein anderes suchen?">{{ csrf() }}
+      <input type="hidden" name="title" value="{{ q.title }}">
+      <button class="btn small ghost danger" title="Entfernen und anderes Release suchen">Anderes suchen</button></form>
+  </div>
+  {% else %}
+  <p class="muted small">Gerade lädt nichts.</p>
+  {% endfor %}
+</section>
+
+{% if d.has.jellyfin %}
+<section class="card" id="arr-playing" data-live>
+  <h2>Läuft gerade <span class="count">{{ d.playing | length }}</span></h2>
+  {% for p in d.playing %}
+  <div class="timeline-row">
+    <div class="tl-main"><strong>{{ p.title }}</strong>{% if p.sub %} <span class="muted small">{{ p.sub }}</span>{% endif %}
+      <div class="meter-row"><div class="meter"><i style="width: {{ p.pct }}%"></i></div>
+        <span class="small">{{ p.pct }} %{% if p.paused %} · pausiert{% endif %}{% if p.transcode %} · wird umgewandelt{% endif %}</span></div></div>
+    <span class="small muted nowrap">{{ p.user }}<br>{{ p.device }}</span>
+  </div>
+  {% else %}
+  <p class="muted small">Niemand schaut gerade.</p>
+  {% endfor %}
+</section>
+{% endif %}
+
+<div class="grid two">
+<section class="card">
+  <h2>Demnächst <span class="count">{{ d.calendar_count }}</span></h2>
+  {% for day, items in d.calendar %}
+    <h3 class="{{ 'mt' if not loop.first }}">{{ day }}</h3>
+    {% for x in items %}
+    <div class="arr-line small">
+      <span>{{ x.title }} <span class="muted">{{ x.sub }}</span></span>
+      <span class="muted nowrap">{% if x.has_file %}<span class="tag add">da</span>{% elif not x.all_day %}{{ x.ts | ts('%H:%M') }}{% endif %}</span>
+    </div>
+    {% endfor %}
+  {% else %}
+  <p class="muted small">In den nächsten 14 Tagen erscheint nichts aus der Bibliothek.</p>
+  {% endfor %}
+</section>
+
+<section class="card">
+  <h2>Zuletzt dazugekommen</h2>
+  {% for x in d.imported %}
+  <div class="arr-line small">
+    <span>{{ x.title }} <span class="muted">{{ x.sub }}</span></span>
+    <span class="muted nowrap">{{ x.ts | ago }}</span>
+  </div>
+  {% else %}
+  <p class="muted small">Noch nichts übernommen.</p>
+  {% endfor %}
+</section>
+</div>
+
+<details class="card">
+  <summary><h2>Benachrichtigungen</h2></summary>
+  <form method="post" action="{{ url_for('.save_settings') }}" class="stack">{{ csrf() }}
+    <p class="small muted">Alle 5 Minuten geprüft, über den Kanal aus den <a href="{{ url_for('settings.index') }}#notify">Einstellungen</a>.
+       Jedes Problem kommt einmal; Ausfälle und das VPN erst beim zweiten Mal in Folge (Neustarts beim Update bleiben still).</p>
+    <label class="check"><input type="checkbox" name="notify_requests" value="1" {{ 'checked' if d.cfg.notify_requests }}> Neue Anfrage in Seerr</label>
+    <label class="check"><input type="checkbox" name="notify_imports" value="1" {{ 'checked' if d.cfg.notify_imports }}> Film oder Folge fertig</label>
+    <label class="check"><input type="checkbox" name="notify_problems" value="1" {{ 'checked' if d.cfg.notify_problems }}> Probleme (App weg, VPN getrennt, Speicher knapp, Download hängt, Warnungen der Apps)</label>
+    <label>Warnen, wenn weniger frei ist als (GB) <input name="disk_warn_gb" value="{{ d.cfg.disk_warn_gb }}" size="5" inputmode="numeric"></label>
+    <label class="check"><input type="checkbox" name="report" value="1" {{ 'checked' if d.cfg.report }}> Morgenbericht: jeden Tag alles auf einen Blick – was dazukam, was fehlschlug, was heute ansteht, Speicher</label>
+    <label class="check"><input type="checkbox" name="report_news" value="1" {{ 'checked' if d.cfg.report_news }}> Im Bericht auch Neuigkeiten der Apps: neue Versionen mit kurzem Changelog{% if not ki %} (ohne KI aus dem Einkaufen: Auszug auf Englisch){% endif %}</label>
+    <label>Uhrzeit <select name="report_hour">{% for h in range(4, 12) %}<option value="{{ h }}" {{ 'selected' if h == d.cfg.report_hour }}>{{ h }}:00 Uhr</option>{% endfor %}</select></label>
+    {% if d.cfg.report_ts %}<p class="small muted">Letzter Morgenbericht: {{ d.cfg.report_ts | ago }}</p>{% endif %}
+    <div class="row"><button class="btn">Speichern</button>
+      <button class="btn ghost" formaction="{{ url_for('.report_now') }}">Bericht jetzt schicken</button></div>
+  </form>
+</details>
+{% endblock %}
+{% block scripts %}
+<script>
+  // Downloads, Status und Probleme alle 20 s neu holen – nur wenn die Seite sichtbar ist und niemand gerade tippt
+  let refreshing = false;
+  setInterval(async () => {
+    // läuft die letzte Abfrage noch (eine App antwortet nicht), keine zweite dazu
+    if (refreshing || document.hidden || document.activeElement?.closest("form")) return;
+    refreshing = true;
+    const ac = new AbortController(), giveUp = setTimeout(() => ac.abort(), 60000);
+    try {
+      const r = await fetch(location.pathname, {headers: {Accept: "text/html"}, cache: "no-store", signal: ac.signal});
+      if (!r.ok || r.redirected) return;
+      const doc = new DOMParser().parseFromString(await r.text(), "text/html");
+      document.querySelectorAll("[data-live][id]").forEach(el => {
+        const fresh = doc.getElementById(el.id);
+        if (fresh) el.replaceWith(fresh);
+      });
+    } catch { /* Netz weg – beim nächsten Mal wieder */ } finally { clearTimeout(giveUp); refreshing = false; }
+  }, 20000);
+</script>
+{% endblock %}

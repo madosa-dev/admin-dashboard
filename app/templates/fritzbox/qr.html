@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}WLAN-QR · Admin-Dashboard{% endblock %}
+{% block content %}
+<p class="no-print"><a href="{{ url_for('.index') }}">← zurück zur FRITZ!Box</a></p>
+<section class="card qr-card">
+  <h1>{{ 'Gäste-WLAN' if w.guest else 'WLAN' }}</h1>
+  {% if qr %}
+    <div class="qr">{{ qr }}</div>
+    <p class="big">{{ w.NewSSID }}</p>
+    {% if open_net %}
+      <p>Offenes Netz – kein Passwort nötig.</p>
+    {% else %}
+      <p>Passwort: <span class="mono pw" id="pw" data-pw="{{ key }}">••••••••••</span>
+         <button class="btn ghost small no-print" type="button" onclick="const p=document.getElementById('pw');p.textContent=p.textContent.startsWith('•')?p.dataset.pw:'••••••••••'">anzeigen</button></p>
+    {% endif %}
+    <p class="small muted">Kamera aufs Handy halten, um dich zu verbinden.</p>
+    <button class="btn no-print" onclick="const p=document.getElementById('pw');if(p)p.textContent=p.dataset.pw;window.print()">Drucken</button>
+  {% else %}
+    <p class="big">{{ w.NewSSID }}</p>
+    <p class="warn-text">Die FRITZ!Box gibt das Passwort dieses Netzes gerade nicht heraus.
+      {% if w.NewEnable != '1' %}Schalte das Netz erst ein, dann klappt es meist.{% endif %}</p>
+  {% endif %}
+</section>
+{% endblock %}

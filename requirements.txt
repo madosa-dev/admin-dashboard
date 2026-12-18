@@ -1,0 +1,5 @@
+flask>=3.1,<4
+waitress>=3.0,<4
+segno>=1.6,<2
+icalendar>=6,<8
+recurring-ical-events>=3,<4

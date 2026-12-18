@@ -1,0 +1,42 @@
+{# Linien-Icons der Admin-Seiten (24er-Raster, Strichstärke über CSS, erben die Textfarbe).
+   Aufruf: {% from "_ui.html" import ico %} … {{ ico('server') }}. Die Familien-Seiten haben ihren eigenen Satz
+   in family/_icons.html. TOOL_ICONS ordnet jedem Tool (slug) sein Icon zu. #}
+{% set ICONS = {
+  'overview': '<rect x="4" y="4" width="7" height="7" rx="1.6"/><rect x="13" y="4" width="7" height="7" rx="1.6"/><rect x="4" y="13" width="7" height="7" rx="1.6"/><rect x="13" y="13" width="7" height="7" rx="1.6"/>',
+  'home': '<path d="M4 11.2l8-6.7 8 6.7v8.3a1 1 0 01-1 1h-4.5v-6h-5v6H5a1 1 0 01-1-1v-8.3z"/>',
+  'cart': '<path d="M3 4.5h2.3l2.2 10h10.4l2-7.2H6.4"/><circle cx="9.2" cy="18.8" r="1.5"/><circle cx="16.6" cy="18.8" r="1.5"/>',
+  'book': '<path d="M12 6.8C10.2 5.4 7.7 4.7 4 4.7v13.2c3.7 0 6.2.7 8 2.1 1.8-1.4 4.3-2.1 8-2.1V4.7c-3.7 0-6.2.7-8 2.1z"/><path d="M12 6.8V20"/>',
+  'bell': '<path d="M6 16.5V11a6 6 0 0112 0v5.5l1.5 2h-15z"/><path d="M10 20.8a2.2 2.2 0 004 0"/>',
+  'route': '<circle cx="6" cy="6" r="2"/><circle cx="18" cy="18" r="2"/><path d="M8 6h7.5a3.5 3.5 0 010 7h-7a3.5 3.5 0 000 7H16"/>',
+  'globe': '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.3 2.4 3.5 5.2 3.5 8.5s-1.2 6.1-3.5 8.5c-2.3-2.4-3.5-5.2-3.5-8.5s1.2-6.1 3.5-8.5z"/>',
+  'pulse': '<path d="M3 12.5h4l2.5-6.5 5 12 2.5-5.5h4"/>',
+  'shield': '<path d="M12 3.5l7 2.8v5.4c0 4.3-2.9 7.6-7 8.8-4.1-1.2-7-4.5-7-8.8V6.3z"/><path d="M9 12l2.2 2.2 3.8-4"/>',
+  'server': '<rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M7.8 7.5h.01M7.8 16.5h.01M12 7.5h4.5M12 16.5h4.5"/>',
+  'archive': '<rect x="3.5" y="4.5" width="17" height="4.5" rx="1.2"/><path d="M5 9v9.5A1.5 1.5 0 006.5 20h11a1.5 1.5 0 001.5-1.5V9M10 13h4"/>',
+  'film': '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M7.5 5v14M16.5 5v14M3.5 9.5h4M3.5 14.5h4M16.5 9.5h4M16.5 14.5h4"/>',
+  'gauge': '<path d="M4.6 17.5a8.5 8.5 0 1114.8 0"/><path d="M12 14l3.6-4.2"/><circle cx="12" cy="14.2" r="1.3"/>',
+  'router': '<rect x="3.5" y="13.5" width="17" height="6" rx="2"/><path d="M7.5 16.5h.01M10.5 16.5h.01M8.9 9.8a4.4 4.4 0 016.2 0M6.4 7.2a8 8 0 0111.2 0"/>',
+  'sliders': '<path d="M4 7.5h8.5M17.5 7.5H20M4 16.5h2.5M11.5 16.5H20"/><circle cx="15" cy="7.5" r="2.3"/><circle cx="9" cy="16.5" r="2.3"/>',
+  'power': '<path d="M12 3.5v8"/><path d="M7.2 6.6a7.5 7.5 0 109.6 0"/>',
+  'menu': '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  'lock': '<rect x="5" y="10.5" width="14" height="10" rx="2.2"/><path d="M8.5 10.5V8a3.5 3.5 0 017 0v2.5"/>',
+  'refresh': '<path d="M19.5 12a7.5 7.5 0 11-2.2-5.3"/><path d="M19.6 4.5v4.3h-4.3"/>',
+  'play': '<path d="M8 5.5v13l10.5-6.5z"/>',
+  'x': '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+  'check': '<path d="M5 12.6l4.4 4.4L19 7.4"/>',
+  'external': '<path d="M13.5 4.5h6v6M19.5 4.5L11 13"/><path d="M17.5 14v4a1.5 1.5 0 01-1.5 1.5H6A1.5 1.5 0 014.5 18V8A1.5 1.5 0 016 6.5h4"/>',
+  'chevron': '<path d="M9.5 6l6 6-6 6"/>',
+  'alert': '<path d="M10.3 4.9a2 2 0 013.4 0l7 12.1a2 2 0 01-1.7 3H5a2 2 0 01-1.7-3z"/><path d="M12 10v4M12 17h.01"/>',
+  'printer': '<rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><path d="M3.5 8.5h17M10.2 8.5v2.6h3.6V8.5M12 11.1v1.6M8 17.2h8M9.2 17.2v-2.4h5.6v2.4"/>',
+  'tonie': '<rect x="4.5" y="8.5" width="15" height="12" rx="3"/><path d="M7.5 8.5l1.3-4.2 2.4 4.2M12.8 8.5l2.4-4.2 1.3 4.2"/>',
+  'image': '<rect x="3.5" y="5" width="17" height="14" rx="3"/><path d="M3.8 16.2l4.2-4.2 4 4 2.5-2.5 5.7 4.3"/><circle cx="15.5" cy="9.4" r="1.4"/>',
+} %}
+{% set TOOL_ICONS = {
+  'family': 'home', 'einkauf': 'cart', 'buecher': 'book', 'reminders': 'bell', 'services': 'route', 'dyndns': 'globe',
+  'monitor': 'pulse', 'security': 'shield', 'proxmox': 'server', 'backups': 'archive', 'arr': 'film', 'internet': 'gauge',
+  'fritzbox': 'router', 'settings': 'sliders', 'drucker': 'printer', 'tonies': 'tonie',
+} %}
+{% macro ico(name, cls='') -%}
+<svg class="ic{{ ' ' ~ cls if cls }}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">{{ ICONS.get(name, ICONS['overview']) | safe }}</svg>
+{%- endmacro %}
+{% macro tool_ico(slug, cls='') -%}{{ ico(TOOL_ICONS.get(slug, 'overview'), cls) }}{%- endmacro %}

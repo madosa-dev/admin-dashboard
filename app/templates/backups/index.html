@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block title %}Backups · Admin-Dashboard{% endblock %}
+{% block main_class %}container wide{% endblock %}
+{% block content %}
+<h1>Backups &amp; Speicher</h1>
+{% if data %}
+
+{% if warns %}
+<section class="card warn">
+  <h2>{{ warns | length }} Warnung(en)</h2>
+  <ul class="tight">{% for w in warns %}<li>{{ w }}</li>{% endfor %}</ul>
+</section>
+{% else %}
+<div class="flash ok">Alles im grünen Bereich: Speicher unter {{ data.cfg.storage_warn_pct }} %, alle laufenden Container in den letzten {{ data.cfg.max_age_days }} Tagen gesichert.</div>
+{% endif %}
+
+<section class="card">
+  <h2>Speicher</h2>
+  {% for s in data.storages %}
+  <div class="meter-row wide-label">
+    <span><strong>{{ s.storage }}</strong> <span class="muted small">{{ s.plugintype }} · {{ (s.content or '').replace(',', ', ') }}</span></span>
+    <div class="meter {{ 'bad' if s.pct >= data.cfg.storage_warn_pct else ('mid' if s.pct >= 70 else '') }}"><i style="width: {{ s.pct }}%"></i></div>
+    <span>{{ s.disk | size }} / {{ s.maxdisk | size }} ({{ s.pct | round | int }} %)</span>
+  </div>
+  {% endfor %}
+</section>
+
+<section class="card">
+  <h2>Letzte Sicherung je Container</h2>
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th></th><th class="hide-m">ID</th><th>Name</th><th class="hide-m">Letzte Sicherung</th><th>Alter</th><th class="hide-m">Anzahl</th><th class="hide-m">Gesamt</th><th class="hide-m">Speicher</th><th class="hide-m">Job</th></tr></thead>
+    <tbody>
+    {% for r in data.rows %}
+      <tr class="{{ 'muted' if r.status != 'running' }}">
+        <td><span class="dot {{ 'up' if r.status == 'running' else 'off' }}"></span></td>
+        <td class="mono hide-m">{{ r.vmid }}</td>
+        <td>{{ r.name }}</td>
+        <td class="hide-m">{{ r.last.ctime | ts if r.last else '–' }}</td>
+        <td>{% if r.last %}<span class="{{ 'warn-text' if r.old and r.status == 'running' }}">{{ r.last.ctime | ago }}</span>
+            {% elif data.backups_hidden %}<span class="muted">nicht sichtbar</span>
+            {% else %}<span class="{{ 'error-text' if r.status == 'running' }}">nie</span>{% endif %}</td>
+        <td class="hide-m">{{ r.count }}</td>
+        <td class="hide-m">{{ r.total | size if r.count else '–' }}</td>
+        <td class="small hide-m">{{ r.last.storage if r.last else '' }}</td>
+        <td class="hide-m">{{ '✓' if r.in_job else '–' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<div class="grid two">
+<section class="card">
+  <h2>Backup-Jobs</h2>
+  {% for j in data.jobs %}
+    <p><span class="tag {{ 'add' if j.enabled != 0 else 'muted-tag' }}">{{ 'aktiv' if j.enabled != 0 else 'aus' }}</span>
+       <strong>{{ j.schedule or j.starttime }}</strong> → {{ j.storage }} ·
+       {{ 'alle' if j.all else ('IDs ' ~ j.vmid) }} · Modus {{ j.mode or 'snapshot' }}
+       {% if j['prune-backups'] %}<span class="muted small">· behalten: {{ j['prune-backups'] }}</span>{% endif %}</p>
+  {% else %}
+    <p class="warn-text">Kein Backup-Job eingerichtet. In Proxmox unter <em>Rechenzentrum → Backup</em> anlegen.</p>
+  {% endfor %}
+</section>
+
+<section class="card">
+  <h2>Letzte Backup-Läufe</h2>
+  <table class="table compact">
+    {% for t in data.tasks %}
+      <tr><td class="small">{{ t.starttime | ts }}</td><td>{{ t.id or 'alle' }}</td>
+          <td class="{{ '' if t.status == 'OK' else 'error-text' }}">{{ t.status or 'läuft …' }}</td>
+          <td class="small muted">{{ ((t.endtime or 0) - t.starttime) | duration if t.endtime else '' }}</td></tr>
+    {% else %}
+      <tr><td class="muted">Keine Läufe gefunden.</td></tr>
+    {% endfor %}
+  </table>
+</section>
+</div>
+
+<details class="card">
+  <summary><h2>Warn-Einstellungen</h2></summary>
+  <form method="post" action="{{ url_for('.save_settings') }}" class="stack">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <label>Warnen, wenn die letzte Sicherung älter ist als (Tage)
+      <input name="max_age_days" value="{{ data.cfg.max_age_days }}" size="4"></label>
+    <label>Warnen, wenn ein Speicher voller ist als (%)
+      <input name="storage_warn_pct" value="{{ data.cfg.storage_warn_pct }}" size="4"></label>
+    <label class="check"><input type="checkbox" name="notify" value="1" {{ 'checked' if data.cfg.notify }}>
+      Warnungen als Benachrichtigung schicken (alle 6 Stunden geprüft, höchstens 1× täglich dieselbe)</label>
+    <div><button class="btn">Speichern</button></div>
+  </form>
+</details>
+{% endif %}
+{% endblock %}

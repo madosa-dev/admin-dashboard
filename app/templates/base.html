@@ -1,0 +1,166 @@
+<!doctype html>
+{% from "_ui.html" import ico, tool_ico %}
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  {% with mode = 'auto', colors = ('#f1f5f3', '#0f1210') %}{% include "_mode.html" %}{% endwith %}
+  <title>{% block title %}Admin-Dashboard{% endblock %}</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23272d2b'/><path d='M9 10h14M9 16h14M9 22h8' stroke='%23e9ecea' stroke-width='2.6' stroke-linecap='round'/><circle cx='22.5' cy='22' r='2.6' fill='%237a6cf0'/></svg>">
+  <link rel="stylesheet" href="{{ url_for('static', filename='admin.css') }}?v={{ version }}">
+</head>
+{% set admin = session.user == 'admin' %}
+{% set ns = namespace(here=None, group=None) %}
+{% for group, items in nav_groups %}{% for t in items %}{% if request.blueprint == t.slug %}{% set ns.here = t %}{% set ns.group = group %}{% endif %}{% endfor %}{% endfor %}
+<body class="{{ 'with-nav' if admin else 'bare' }}">
+{% if admin %}
+<header class="mobilebar">
+  <button class="navtoggle" type="button" aria-label="Menü öffnen" aria-controls="sidebar" aria-expanded="false" id="navtoggle">{{ ico('menu') }}</button>
+  <a class="mb-title" href="{{ url_for('home') }}">
+    {% if ns.here %}<span class="muted">{{ ns.group }} /</span> {{ ns.here.name }}
+    {% elif request.blueprint == 'settings' %}Einstellungen{% else %}Übersicht{% endif %}</a>
+</header>
+<aside class="rail" id="sidebar" aria-label="Navigation">
+  <a class="brand" href="{{ url_for('home') }}">
+    <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+    <span class="brand-name">Admin-Dashboard<small>Heimserver</small></span>
+  </a>
+  <nav>
+    <a href="{{ url_for('home') }}" class="{{ 'active' if request.endpoint == 'home' }}"{% if request.endpoint == 'home' %} aria-current="page"{% endif %}>{{ ico('overview') }}<span>Übersicht</span></a>
+    {% for group, items in nav_groups %}
+      <div class="navgroup">{{ group }}</div>
+      {% for t in items %}
+        <a href="{{ url_for(t.endpoint) }}" class="{{ 'active' if request.blueprint == t.slug }}"{% if request.blueprint == t.slug %} aria-current="page"{% endif %}>{{ tool_ico(t.slug) }}<span>{{ t.name }}</span></a>
+      {% endfor %}
+    {% endfor %}
+  </nav>
+  <div class="rail-foot">
+    <a href="{{ url_for('settings.index') }}" class="{{ 'active' if request.blueprint == 'settings' }}">{{ ico('sliders') }}<span>Einstellungen</span></a>
+    <form method="post" action="{{ url_for('auth.logout') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="linkbtn">{{ ico('power') }}<span>Abmelden</span></button>
+    </form>
+    <p class="rail-version">v{{ version }}</p>
+  </div>
+</aside>
+<div class="backdrop" id="backdrop"></div>
+{% endif %}
+<main class="{% block main_class %}container{% endblock %}">
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for cat, msg in messages %}
+      <div class="flash {{ cat }}" role="status">{{ ico('check' if cat == 'ok' else 'alert') }}<span>{{ msg }}</span></div>
+    {% endfor %}
+  {% endwith %}
+  {% block content %}{% endblock %}
+</main>
+{% if not admin %}<footer class="foot">v{{ version }}</footer>{% endif %}
+<script>
+  // Kopier-Buttons: <button data-copy="#id">
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-copy]");
+    if (!b) return;
+    const el = document.querySelector(b.dataset.copy);
+    const text = el.value ?? el.textContent;
+    try { await navigator.clipboard.writeText(text.trim()); }
+    catch { el.select?.(); document.execCommand("copy"); }
+    const old = b.textContent; b.textContent = "Kopiert ✓";
+    setTimeout(() => (b.textContent = old), 1500);
+  });
+  // Menü auf schmalen Bildschirmen: Knopf, Antippen daneben, Escape – und Wischen. Nach rechts wischen öffnet
+  // (irgendwo auf der Seite, nur nicht in Feldern oder seitlich scrollbaren Bereichen), nach links schließt.
+  // Die Leiste folgt dem Finger; beim Loslassen entscheidet der Schwung, sonst ob sie mehr als halb draußen ist.
+  const nt = document.getElementById("navtoggle"), rail = document.getElementById("sidebar"), bd = document.getElementById("backdrop");
+  if (nt) {
+    const narrow = matchMedia("(max-width: 900px)"), main = document.querySelector("main");
+    const isOpen = () => document.body.classList.contains("nav-open");
+    const setNav = (open) => {
+      document.body.classList.toggle("nav-open", open);
+      nt.setAttribute("aria-expanded", open);
+      main.inert = open;                                     // dahinter nichts antippen oder fokussieren
+    };
+    nt.addEventListener("click", () => setNav(!isOpen()));
+    bd.addEventListener("click", () => setNav(false));
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && isOpen()) { setNav(false); nt.focus(); } });
+    narrow.addEventListener("change", () => setNav(false));
+
+    const scrollsX = (el) => {
+      for (; el && el !== document.body; el = el.parentElement)
+        if (el.scrollWidth > el.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(el).overflowX)) return true;
+      return false;
+    };
+    let g = null;
+    document.addEventListener("touchstart", (e) => {
+      g = null;
+      if (!narrow.matches || e.touches.length !== 1) return;
+      const open = isOpen(), t = e.touches[0];
+      if (!open && (e.target.closest("input, textarea, select, [contenteditable], [data-no-swipe]") || scrollsX(e.target))) return;
+      g = {x: t.clientX, y: t.clientY, open, w: rail.offsetWidth, axis: false, pos: open ? 1 : 0, lx: t.clientX, lt: e.timeStamp, v: 0};
+    }, {passive: true});
+    document.addEventListener("touchmove", (e) => {
+      if (!g) return;
+      const t = e.touches[0], dx = t.clientX - g.x, dy = t.clientY - g.y;
+      if (!g.axis) {
+        if (Math.hypot(dx, dy) < 10) return;
+        // nur deutlich waagerecht und in die passende Richtung, sonst ist es Scrollen
+        if (Math.abs(dx) < Math.abs(dy) * 1.3 || (g.open ? dx > 0 : dx < 0)) { g = null; return; }
+        g.axis = true;
+        document.body.classList.add("nav-drag");
+      }
+      e.preventDefault();
+      g.pos = Math.min(1, Math.max(0, ((g.open ? g.w : 0) + dx) / g.w));
+      const dt = e.timeStamp - g.lt;
+      if (dt > 0) { g.v = (t.clientX - g.lx) / dt; g.lx = t.clientX; g.lt = e.timeStamp; }
+      rail.style.transform = `translateX(${(g.pos - 1) * 100}%)`;
+      bd.style.opacity = g.pos;
+    }, {passive: false});
+    const release = (e) => {
+      if (!g || !g.axis) { g = null; return; }
+      if (e.timeStamp - g.lt > 120) g.v = 0;                 // vor dem Loslassen angehalten: kein Schwung
+      const open = Math.abs(g.v) > 0.35 ? g.v > 0 : g.pos > 0.5;
+      document.body.classList.remove("nav-drag");
+      rail.style.transform = bd.style.opacity = "";
+      setNav(open);
+      g = null;
+    };
+    document.addEventListener("touchend", release);
+    document.addEventListener("touchcancel", release);
+  }
+  // Kopfzeile am Handy: Seitentitel erst zeigen, wenn die Überschrift aus dem Bild gescrollt ist
+  const mbt = document.querySelector(".mb-title"), h1 = document.querySelector("main h1");
+  if (mbt && h1 && "IntersectionObserver" in window) {
+    new IntersectionObserver(([e]) => document.body.classList.toggle("mb-quiet", e.isIntersecting),
+                             {rootMargin: "-56px 0px 0px 0px"}).observe(h1);
+  }
+  // Touch-Geräte haben kein Hover: Antippen zeigt den Hinweistext (title-Attribut bzw. <title> in Diagrammen)
+  if (matchMedia("(hover: none)").matches) {
+    let bubble, timer, start;
+    const hide = () => { bubble?.remove(); bubble = null; clearTimeout(timer); };
+    document.addEventListener("pointerdown", (e) => { start = [e.clientX, e.clientY]; hide(); }, true);
+    document.addEventListener("pointerup", (e) => {
+      if (!start || Math.hypot(e.clientX - start[0], e.clientY - start[1]) > 10) return;   // gewischt, nicht getippt
+      const hit = e.target.closest?.("svg.chart .hit");
+      const el = hit || e.target.closest?.("[title]");
+      if (!el || (!hit && el.closest("a[href], button, input, select, textarea, label, summary"))) return;
+      const text = hit ? hit.querySelector("title")?.textContent : el.getAttribute("title");
+      if (!text) return;
+      bubble = Object.assign(document.createElement("div"), {className: "tip-bubble", textContent: text});
+      bubble.setAttribute("role", "status");
+      document.body.appendChild(bubble);
+      const r = el.getBoundingClientRect(), b = bubble.getBoundingClientRect();
+      const left = Math.max(12, Math.min(innerWidth - b.width - 12, r.left + r.width / 2 - b.width / 2));
+      const top = r.top - b.height - 8 > 8 ? r.top - b.height - 8 : r.bottom + 8;
+      bubble.style.left = left + "px"; bubble.style.top = top + "px";
+      timer = setTimeout(hide, 4000);
+    }, true);
+    addEventListener("scroll", hide, true);
+  }
+  // Bestätigungsdialog: <form data-confirm="Text">
+  document.addEventListener("submit", (e) => {
+    const msg = e.target.dataset.confirm;
+    if (msg && !confirm(msg)) e.preventDefault();
+  });
+</script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

@@ -1,0 +1,354 @@
+{% extends "base.html" %}
+{% block title %}Familien-Seite einrichten · Admin-Dashboard{% endblock %}
+{% block content %}
+<div class="card-head">
+  <h1>Familien-Seite einrichten</h1>
+  <a class="btn" href="{{ url_for('family.index') }}">Familien-Seite ansehen →</a>
+</div>
+
+<form method="post" action="{{ url_for('family.save_settings') }}">
+<input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+
+<section class="card">
+  <h2>Tablet-Zugang</h2>
+  <p class="small muted">Eigenes Passwort fürs Tablet. Wer sich damit anmeldet, sieht <strong>nur</strong> die Familien-Seite
+     (kein Proxmox, keine Einstellungen) und bleibt ein Jahr angemeldet.
+     {% if family_enabled %}<span class="tag add">eingerichtet</span>{% endif %}</p>
+  <div class="row">
+    <label class="grow">{{ 'Neues ' if family_enabled }}Familien-Passwort <input type="password" name="family_password" autocomplete="new-password" placeholder="mind. 6 Zeichen"></label>
+    {% if family_enabled %}<label class="check"><input type="checkbox" name="disable_family" value="1"> Familien-Konto abschalten</label>{% endif %}
+  </div>
+  <p class="small muted">Am Tablet: <code>{{ request.host_url.rstrip('/') }}</code> öffnen, mit dem Familien-Passwort anmelden,
+     dann im Browser-Menü „Zum Startbildschirm hinzufügen“ – startet wie eine App im Vollbild.</p>
+</section>
+
+<section class="card" id="theme">
+  <h2>Aussehen</h2>
+  <p class="small muted">Gilt für die Familien-Seite und den Kalender auf allen Geräten.</p>
+  <div class="widget-toggles">
+    <label class="check widget-toggle"><input type="radio" name="theme" value="ruhig" {{ 'checked' if fam_theme == 'ruhig' }}>
+      <span>Ruhig<br><span class="small muted">helle Flächen, Farbe nur für Termine und Kinder</span></span></label>
+    <label class="check widget-toggle"><input type="radio" name="theme" value="bunt" {{ 'checked' if fam_theme == 'bunt' }}>
+      <span>Bunt<br><span class="small muted">jeder Bereich und jeder Wochentag hat seine Farbe, für Kinder leichter zu erkennen</span></span></label>
+  </div>
+  <h3 class="mt">Hell oder dunkel</h3>
+  <div class="widget-toggles">
+    {% for key, label in modes.items() %}
+    <label class="check widget-toggle"><input type="radio" name="mode" value="{{ key }}" {{ 'checked' if fam_mode == key }}>
+      <span>{{ label }}<br><span class="small muted">{{ {'auto': 'folgt der Einstellung von Tablet, Handy oder Rechner', 'light': 'auch wenn das Gerät auf dunkel steht', 'dark': 'auch wenn das Gerät auf hell steht'}[key] }}</span></span></label>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="card">
+  <h2>Was wird angezeigt?</h2>
+  <p class="small muted">Ein Bereich erscheint nur, wenn er eingeschaltet <strong>und</strong> eingerichtet ist.</p>
+  <div class="widget-toggles">
+  {% for key, label, _ in widgets %}
+    <label class="check widget-toggle">
+      <input type="checkbox" name="w_{{ key }}" value="1" {{ 'checked' if on[key] }}>
+      <span>{{ label }}
+        {% if on[key] and not show[key] %}<br><span class="small warn-text">{{ {'weather': 'Ort fehlt – unten wählen', 'calendar': 'noch kein Kalender eingetragen oder ausgewählt', 'waste': 'noch kein Abfuhrkalender eingetragen', 'photos': 'Immich ist nicht eingerichtet', 'wow': 'Battle.net ist nicht eingerichtet (→ Einstellungen)', 'wear': 'Ort fehlt – unten beim Wetter wählen', 'home': 'Home Assistant ist nicht eingerichtet oder kein Gerät ausgewählt (unten)', 'shopping': 'im Tool „Einkaufen“ ist noch keine Liste ausgewählt'}.get(key, '') }}</span>
+        {% elif show[key] %}<br><span class="small muted">wird angezeigt</span>{% endif %}</span>
+    </label>
+  {% endfor %}
+  </div>
+</section>
+
+<section class="card">
+  <h2>Kalender</h2>
+  <h3>iCloud-Kalender (privat)</h3>
+  {% if not caldav_ok %}
+  <p class="small muted">Private iCloud-Kalender ohne öffentlichen Link: erst unter
+     <a href="{{ url_for('settings.index') }}#caldav">Einstellungen → iCloud-Kalender</a> Apple-ID und app-spezifisches Passwort eintragen,
+     dann erscheinen hier deine Kalender zum Auswählen.</p>
+  {% elif caldav_error %}
+  <p class="small error-text">{{ caldav_error }}</p>
+  {% if s.caldav %}<p class="small muted">Ausgewählt bleiben: {{ s.caldav | map(attribute='name') | join(', ') }}.</p>{% endif %}
+  {% else %}
+  <input type="hidden" name="caldav_listed" value="1">
+  <p class="small muted">Alle Kalender deines Kontos, auch die, die andere mit dir teilen. Angehakte erscheinen auf der Familien-Seite.</p>
+  <div class="widget-toggles">
+  {% for c in caldav_list %}
+    <label class="check widget-toggle">
+      <input type="checkbox" name="caldav" value="{{ c.href }}" {{ 'checked' if c.href in caldav_on }}>
+      <span>{% if c.color %}<span class="cal-dot" style="background: {{ c.color }}"></span> {% endif %}{{ c.name }}</span>
+    </label>
+  {% else %}
+    <p class="small muted">Keine Kalender gefunden.</p>
+  {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if caldav_ok and not caldav_error %}
+  <h3 class="mt">Termine am Tablet anlegen</h3>
+  {% set writable = caldav_list | selectattr('href', 'in', caldav_on) | selectattr('writable') | list %}
+  {% if writable %}
+  <label>Neue Termine vom Tablet landen in
+    <select name="event_cal">
+      {% for c in writable %}<option value="{{ c.href }}" {{ 'selected' if event_cal and event_cal.href == c.href }}>{{ c.name }}</option>{% endfor %}
+      <option value="off" {{ 'selected' if not event_cal }}>Aus (am Tablet nur lesen)</option>
+    </select></label>
+  {% else %}
+  <p class="small warn-text">Dafür oben mindestens einen Kalender anhaken, der sich beschreiben lässt, und speichern.</p>
+  {% endif %}
+  <p class="small muted">Zur Wahl stehen die oben angehakten Kalender, die sich beschreiben lassen. Der Termin wird direkt in den Kalender
+     geschrieben und erscheint damit auch auf euren Handys. Am Tablet lässt sich nur wieder löschen, was dort angelegt wurde.
+     Neu angehakte Kalender erscheinen hier nach dem Speichern.</p>
+  {% endif %}
+
+  <h3 class="mt" id="subs-head">Abonnierte Kalender (nur lesen)</h3>
+  <p class="small muted">Für Kalender von außen, z. B. ein Google-Kalender vom Freundeskreis, Verein oder der Schule. Das Dashboard liest sie
+     nur und holt sie alle 10 Minuten neu. Nötig ist die ICS-Adresse des Kalenders (endet meist auf <code>.ics</code>).
+     Oben ausgewählte iCloud-Kalender hier nicht zusätzlich eintragen, sonst erscheinen Termine doppelt.</p>
+  <input type="hidden" name="subs_listed" value="1">
+  <ul class="subs" id="subs">
+    {% for c in s.calendars %}
+    <li><input name="sub_name" value="{{ c.name }}" placeholder="Name" aria-label="Name des Kalenders" maxlength="40">
+      <input name="sub_url" value="{{ c.url }}" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics" aria-label="ICS-Adresse" inputmode="url" autocapitalize="off" autocomplete="off">
+      <input type="color" name="sub_color" value="{{ c.color if c.color else sub_colors[loop.index0 % (sub_colors | length)] }}" aria-label="Farbe">
+      <button type="button" class="btn small" data-rm>Entfernen</button></li>
+    {% endfor %}
+  </ul>
+  <button type="button" class="btn small" id="sub-add">+ Kalender abonnieren</button>
+  <details class="small muted help mt">
+    <summary>Wo finde ich die Adresse bei Google Kalender?</summary>
+    <ol>
+      <li>Am Rechner <a href="https://calendar.google.com" target="_blank" rel="noopener">calendar.google.com</a> öffnen → Zahnrad → <em>Einstellungen</em>.</li>
+      <li>Links unter <em>Einstellungen für meine Kalender</em> den Kalender wählen → <em>Kalender integrieren</em>.</li>
+      <li><em>Privatadresse im iCal-Format</em> kopieren und oben einfügen. Sie funktioniert ohne Anmeldung, also wie ein Passwort behandeln.</li>
+      <li>Steht dort keine Privatadresse, gehört der Kalender jemand anderem. Dann muss der Besitzer sie kopieren und dir schicken,
+          oder den Kalender öffentlich machen (dann geht die <em>Öffentliche Adresse im iCal-Format</em>).</li>
+    </ol>
+    <p>Andere Dienste: Outlook → Kalender veröffentlichen → ICS. Viele Vereine und Schulen bieten einen Link „Kalender abonnieren“ (auch <code>webcal://</code>).</p>
+  </details>
+</section>
+
+<section class="card" id="sleep">
+  <h2>Ruhemodus &amp; Fotorahmen (Wand-Tablet)</h2>
+  <p class="small muted">Nach einiger Zeit ohne Berührung wird das Bild schwarz, grau oder zeigt Fotos. Antippen führt zurück zur Startseite,
+     mit Kamera auch jemand, der vorbeigeht. Die Kamerabilder werden nur auf dem Tablet verglichen, nichts wird gespeichert oder verschickt.</p>
+  <div class="widget-toggles">
+    <label class="check widget-toggle"><input type="checkbox" name="sleep_enabled" value="1" {{ 'checked' if sleep.enabled }}> <span>Ruhemodus einschalten</span></label>
+    <label class="check widget-toggle"><input type="checkbox" name="sleep_camera" value="1" {{ 'checked' if sleep.camera }}> <span>Bei Bewegung aufwachen (Frontkamera)</span></label>
+  </div>
+  <div class="row mt">
+    <label>Ruhe nach (Minuten) <input type="number" name="sleep_minutes" min="1" max="60" value="{{ sleep.minutes }}"></label>
+    <label>Empfindlichkeit <select name="sensitivity">{% for x in sensitivities %}<option {{ 'selected' if sleep.sensitivity == x }}>{{ x }}</option>{% endfor %}</select></label>
+    <label>Nachtruhe von <input type="time" name="night_from" value="{{ sleep.night_from }}"></label>
+    <label>bis <input type="time" name="night_to" value="{{ sleep.night_to }}"></label>
+  </div>
+  <p class="small muted">In der Nachtruhe bleibt das Bild schwarz, auch bei Bewegung. Nur Antippen weckt es. Felder leer lassen = keine Nachtruhe.</p>
+  <h3 class="mt">Was zeigt der Ruhemodus tagsüber?</h3>
+  <div class="widget-toggles">
+    {% for key, label in looks.items() %}
+    <label class="check widget-toggle"><input type="radio" name="sleep_look" value="{{ key }}" {{ 'checked' if sleep.look == key }}>
+      <span>{{ label }}<br><span class="small muted">{{ {'black': 'Bild aus, so dunkel wie es geht', 'dim': 'alles bleibt lesbar, aber dunkel und ohne Farben', 'photos': 'Fotorahmen mit Bildern aus Immich'}[key] }}</span></span></label>
+    {% endfor %}
+  </div>
+  <label class="check mt"><input type="checkbox" name="sleep_debug" value="1" {{ 'checked' if sleep.debug }}>
+    Prüfanzeige einblenden: Zeit bis zum Ruhemodus, Kamera-Status und Bewegung (unten links auf der Familien-Seite)</label>
+  <h3 class="mt" id="frame">Fotorahmen</h3>
+  {% if not immich_ok %}
+  <p class="small muted">Der Fotorahmen zeigt Bilder aus Immich. Erst <a href="{{ url_for('settings.index') }}#immich">Immich einrichten</a>.</p>
+  {% else %}
+  <div class="row">
+    <label class="grow">Fotos aus <select name="frame_source">
+      <option value="favorites" {{ 'selected' if frame.source == 'favorites' }}>Favoriten</option>
+      {% for a in albums %}<option value="album:{{ a.id }}" {{ 'selected' if frame.source == 'album' and frame.album == a.id }}>Album: {{ a.name }} ({{ a.count }})</option>{% endfor %}
+      {% if frame.source == 'album' and not (albums | selectattr('id', 'equalto', frame.album) | list) %}<option value="album:{{ frame.album }}" selected>Album (gerade nicht abrufbar)</option>{% endif %}
+      <option value="all" {{ 'selected' if frame.source == 'all' }}>Alle Fotos</option></select></label>
+    <label>Wechsel alle (Sekunden) <input type="number" name="frame_seconds" min="5" max="600" value="{{ frame.seconds }}"></label>
+  </div>
+  {% if album_error %}<p class="small warn-text">Alben nicht abrufbar: {{ album_error }}</p>{% endif %}
+  <p class="small muted">Starten geht jederzeit von Hand über den Bild-Knopf oben auf der Familien-Seite, auch ohne Ruhemodus.
+     Hochformat-Fotos erscheinen zu zweit nebeneinander. Archivierte und versteckte Fotos bleiben draußen.
+     Am Tablet sind nur die Bilder der aktuellen Auswahl abrufbar, nicht die ganze Mediathek.</p>
+  {% endif %}
+  <p class="small warn-text" id="https-hint" hidden>Diese Seite läuft ohne HTTPS. Safari erlaubt die Kamera nur über eine HTTPS-Adresse,
+     z. B. <code>familie.deine-domain.de</code> über <a href="{{ url_for('services.index') }}">Dienste</a>. Ohne HTTPS funktioniert der Ruhemodus nur mit Antippen.</p>
+  <script>if (!window.isSecureContext) document.getElementById("https-hint").hidden = false;</script>
+  <details class="small muted help">
+    <summary>Einrichtung am iPad</summary>
+    <ol>
+      <li>Das Familien-Dashboard über die HTTPS-Adresse öffnen und im Teilen-Menü „Zum Home-Bildschirm“ wählen.</li>
+      <li>Beim ersten Start die Frage nach der Kamera mit „Erlauben“ beantworten.
+          In Safari zusätzlich: <em>aA → Website-Einstellungen → Kamera → Erlauben</em>, damit nicht bei jedem Neuladen gefragt wird.</li>
+      <li><em>Einstellungen → Anzeige &amp; Helligkeit</em>: Helligkeit eher niedrig, „Automatische Sperre“ auf „Nie“
+          (oder das Dashboard hält den Bildschirm selbst wach, wenn es über HTTPS läuft).</li>
+      <li>Das iPad zeigt oben einen grünen Punkt, solange die Kamera aktiv ist – das ist normal.</li>
+    </ol>
+  </details>
+</section>
+
+<section class="card">
+  <h2>Kita &amp; Ferien</h2>
+  <p class="small muted">Der Monatskalender (Familie → Kalender) markiert Kita-Schließtage, Feiertage und Schulferien.
+     Schließtage tragt ihr direkt im Kalender ein. Feiertage und Ferien kommen von openholidaysapi.org.</p>
+  <div class="row">
+    <label class="grow">Bundesland <select name="region">{% for code, name in regions.items() %}<option value="{{ code }}" {{ 'selected' if s.region == code }}>{{ name }}</option>{% endfor %}</select></label>
+  </div>
+  <label>Kita-Kalender als ICS-Adresse (optional, falls die Kita einen anbietet)
+    <input name="kita_ics" value="{{ s.kita_ics }}" placeholder="https://…/kita-schliesstage.ics"></label>
+</section>
+
+<section class="card" id="ha">
+  <h2>Zuhause (Home Assistant)</h2>
+  {% if not ha_ok %}
+  <p class="small muted">Erst unter <a href="{{ url_for('settings.index') }}#homeassistant">Einstellungen → Home Assistant</a>
+     Adresse und Zugriffstoken eintragen, dann lassen sich hier Geräte für die Kachel „Zuhause“ auswählen.</p>
+  {% else %}
+  <input type="hidden" name="ha_listed" value="1">
+  <p class="small muted">Temperaturen und Sensoren erscheinen als Werte, Fenster- und Türkontakte als eine Zeile („Offen: Küche“),
+     Lichter, Schalter, Szenen und Skripte als Knöpfe. Höchstens {{ ha_max }} Geräte.
+     <strong>Alles, was hier steht, kann am Tablet jeder sehen und schalten.</strong></p>
+  <ul class="ha-picked" id="ha-picked">
+    {% for e in s.ha %}
+    <li><input type="hidden" name="ha_id" value="{{ e.id }}">
+      <input name="ha_label" value="{{ e.label }}" placeholder="{{ ha_names.get(e.id) or e.id }}" aria-label="Bezeichnung für {{ e.id }}" maxlength="40">
+      <code class="small">{{ e.id }}</code>
+      <button type="button" class="btn small" data-up aria-label="Nach oben">↑</button>
+      <button type="button" class="btn small" data-rm>Entfernen</button></li>
+    {% endfor %}
+  </ul>
+  <p class="small muted" id="ha-none" {{ 'hidden' if s.ha }}>Noch nichts ausgewählt.</p>
+  <label>Gerät suchen <input id="ha-q" placeholder="z. B. Heizung, Fenster, Stehlampe" autocomplete="off" enterkeyhint="search"></label>
+  <div id="ha-results" class="ha-results"></div>
+  <p class="small muted">Das Feld vor der Kennung ist die Bezeichnung auf der Kachel. Leer = Name aus Home Assistant. Speichern nicht vergessen.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Müllabfuhr</h2>
+  <p class="small muted">Fast alle Städte und Kreise bieten den Abfuhrkalender als ICS-Datei/Abo an (Website des Abfallbetriebs →
+     „Kalender exportieren“, „iCal“ oder „Abfuhrtermine abonnieren“). Die Adresse hier einfügen.</p>
+  <input name="waste_url" value="{{ s.waste_url }}" placeholder="https://…/abfuhrkalender.ics">
+</section>
+
+<section class="card">
+  <h2>Wetter</h2>
+  <div class="row">
+    <label class="grow">Ort suchen <input id="place-q" placeholder="z. B. Köln" value="{{ s.location.name or '' }}" autocomplete="off"></label>
+  </div>
+  <div id="place-results" class="row"></div>
+  <input type="hidden" name="place" id="place" value="{{ s.location.name or '' }}">
+  <input type="hidden" name="lat" id="lat" value="{{ s.location.lat or '' }}">
+  <input type="hidden" name="lon" id="lon" value="{{ s.location.lon or '' }}">
+  <p class="small muted" id="place-cur">{% if s.location.lat %}Aktuell: {{ s.location.name }}{% else %}Noch kein Ort gewählt.{% endif %}
+     Wetterdaten von open-meteo.com (ohne Konto).</p>
+</section>
+
+<section class="card">
+  <h2>WoW Forever – Serverstatus</h2>
+  {% if not wow_ok %}
+  <p class="small muted">Erst unter <a href="{{ url_for('settings.index') }}#battlenet">Einstellungen → Battle.net</a>
+     einen kostenlosen API-Client eintragen, dann erscheinen hier die Regelsets zum Auswählen.</p>
+  {% elif wow_error %}
+  <p class="small error-text">{{ wow_error }}</p>
+  {% else %}
+  <input type="hidden" name="wow_listed" value="1">
+  <p class="small muted">Welche Regelsets sollen erscheinen? Keins angehakt = alle. („Normal“ ist das PvE-Regelset.)</p>
+  <div class="widget-toggles">
+  {% for r in wow_list %}
+    <label class="check widget-toggle"><input type="checkbox" name="wow" value="{{ r.id }}" {{ 'checked' if r.id in s.wow_rulesets }}> <span>{{ r.name }}</span></label>
+  {% else %}<p class="small muted">Keine Regelsets gefunden.</p>{% endfor %}
+  </div>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Weiteres</h2>
+  <label>Familienmitglieder (für Aufgaben, mit Komma getrennt) <input name="members" value="{{ s.members }}" placeholder="Anton, Anna, Lea"></label>
+  {% if not immich_ok %}<p class="small muted">Für den Foto-Rückblick erst <a href="{{ url_for('settings.index') }}#immich">Immich einrichten</a>.</p>{% endif %}
+  <h3 class="mt" id="bday">Geburtstage</h3>
+  <label class="check"><input type="checkbox" name="birthdays_cal" value="1" {{ 'checked' if s.birthdays_cal }}>
+    Geburtstage aus den Kalendern lesen</label>
+  {% if caldav_ok %}
+  <label class="check"><input type="checkbox" name="birthdays_contacts" value="1" {{ 'checked' if s.birthdays_contacts }}>
+    Alter aus den Kontakten ergänzen (Adressbuch zum Kalender-Konto, z. B. iCloud-Kontakte)</label>
+  {% endif %}
+  <p class="small muted">Als Geburtstag zählt ein ganztägiger Termin mit 🎂 oder dem Wort „Geburtstag“ im Titel, z. B. „Oma Helga 🎂“ oder
+     „Geburtstag Max“. Sie erscheinen in der Kachel Geburtstage (nächste 30 Tage) und dafür nicht noch einmal unter Termine.
+     Im Monatskalender bleiben sie stehen. Zusätzlich gelten die von Hand eingetragenen aus
+     <a href="{{ url_for('reminders.index', tab='geburtstage') }}">Erinnerungen → Geburtstage</a> (dort mit Alter und Benachrichtigung).</p>
+  <p class="small muted">Alter: Steht das Geburtsjahr im Titel, z. B. „Max 🎂 1987“, erscheint „wird 40“ ganz ohne Kontakte.
+     Für das Alter aus den Kontakten liest das Dashboard dort nur Name und Geburtstag. „wird 5“ erscheint, wenn der Tag
+     stimmt und der Name zum Kalendereintrag passt (Vorname reicht) und im Kontakt ein Geburtsjahr steht. Im Zweifel bleibt das Alter weg.</p>
+</section>
+
+<button class="btn primary">Speichern</button>
+</form>
+{% endblock %}
+{% block scripts %}
+<script>
+  const q = document.getElementById("place-q"), box = document.getElementById("place-results");
+  let timer;
+  q.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const r = await fetch("{{ url_for('family.geocode') }}?q=" + encodeURIComponent(q.value)).then(r => r.json());
+      box.innerHTML = "";
+      r.forEach(p => {
+        const b = document.createElement("button"); b.type = "button"; b.className = "btn small"; b.textContent = p.name;
+        b.onclick = () => { place.value = p.name; lat.value = p.lat; lon.value = p.lon; q.value = p.name;
+          document.getElementById("place-cur").textContent = "Gewählt: " + p.name + " – Speichern nicht vergessen."; box.innerHTML = ""; };
+        box.appendChild(b);
+      });
+    }, 350);
+  });
+  // Abonnierte Kalender: Zeilen hinzufügen und entfernen (gespeichert wird mit dem Formular)
+  (() => {
+    const list = document.getElementById("subs"), COLORS = {{ sub_colors | tojson }};
+    const el = (tag, props) => Object.assign(document.createElement(tag), props || {});
+    document.getElementById("sub-add").addEventListener("click", () => {
+      const li = el("li"), name = el("input", {name: "sub_name", placeholder: "Name", maxLength: 40}),
+            url = el("input", {name: "sub_url", placeholder: "https://calendar.google.com/calendar/ical/…/basic.ics", autocomplete: "off"}),
+            color = el("input", {type: "color", name: "sub_color", value: COLORS[list.children.length % COLORS.length]}),
+            rm = el("button", {type: "button", className: "btn small", textContent: "Entfernen"});
+      name.setAttribute("aria-label", "Name des Kalenders"); url.setAttribute("aria-label", "ICS-Adresse"); url.setAttribute("inputmode", "url");
+      url.setAttribute("autocapitalize", "off"); color.setAttribute("aria-label", "Farbe"); rm.dataset.rm = "";
+      li.append(name, url, color, rm); list.append(li); name.focus();
+    });
+    list.addEventListener("click", e => { if (e.target.closest("[data-rm]")) e.target.closest("li").remove(); });
+  })();
+  {% if ha_ok %}
+  // Home Assistant: Geräte suchen und in die Auswahl übernehmen (gespeichert wird mit dem Formular)
+  (() => {
+    const picked = document.getElementById("ha-picked"), none = document.getElementById("ha-none"), hq = document.getElementById("ha-q"),
+          res = document.getElementById("ha-results"), MAX = {{ ha_max }};
+    const el = (tag, props) => Object.assign(document.createElement(tag), props || {});
+    const sync = () => (none.hidden = picked.children.length > 0);
+    const add = e => {
+      if ([...picked.querySelectorAll("[name=ha_id]")].some(i => i.value === e.id) || picked.children.length >= MAX) return;
+      const li = el("li"), up = el("button", {type: "button", className: "btn small", textContent: "↑"}), rm = el("button", {type: "button", className: "btn small", textContent: "Entfernen"});
+      up.dataset.up = ""; up.setAttribute("aria-label", "Nach oben"); rm.dataset.rm = "";
+      const label = el("input", {name: "ha_label", placeholder: e.name, maxLength: 40}); label.setAttribute("aria-label", "Bezeichnung für " + e.id);
+      li.append(el("input", {type: "hidden", name: "ha_id", value: e.id}), label, el("code", {className: "small", textContent: e.id}), up, rm);
+      picked.append(li); sync();
+    };
+    picked.addEventListener("click", e => {
+      const li = e.target.closest("li"); if (!li) return;
+      if (e.target.closest("[data-rm]")) { li.remove(); sync(); }
+      else if (e.target.closest("[data-up]") && li.previousElementSibling) picked.insertBefore(li, li.previousElementSibling);
+    });
+    let t;
+    const search = async () => {
+      if (hq.value.trim().length < 2) { res.replaceChildren(); return; }
+      let list;
+      try { const r = await fetch("{{ url_for('family.home_entities') }}?q=" + encodeURIComponent(hq.value)); list = await r.json(); } catch (err) { list = {error: "Suche fehlgeschlagen."}; }
+      if (!Array.isArray(list)) { res.replaceChildren(el("p", {className: "small error-text", textContent: list.error || "Suche fehlgeschlagen."})); return; }
+      if (!list.length) { res.replaceChildren(el("p", {className: "small muted", textContent: "Nichts gefunden."})); return; }
+      res.replaceChildren(...list.map(e => {
+        const b = el("button", {type: "button", className: "btn small ha-hit"});
+        b.append(el("b", {textContent: e.name}), el("span", {textContent: e.kind + (e.state ? " · " + e.state : "")}));
+        b.disabled = [...picked.querySelectorAll("[name=ha_id]")].some(i => i.value === e.id);      // schon ausgewählt
+        b.addEventListener("click", () => { add(e); b.disabled = true; });
+        return b;
+      }));
+    };
+    hq.addEventListener("input", () => { clearTimeout(t); t = setTimeout(search, 300); });
+    hq.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); search(); } });   // Enter soll nicht das ganze Formular abschicken
+  })();
+  {% endif %}
+</script>
+{% endblock %}

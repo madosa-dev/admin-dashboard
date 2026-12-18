@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% from "setup/_wizard.html" import progress, back as back_btn %}
+{% from "settings/_forms.html" import integration %}
+{% from "_ui.html" import ico, tool_ico %}
+{% block title %}{{ t.name }} · {{ 'Einrichten' if wiz else 'Tools' }}{% endblock %}
+{% block main_class %}container wiz{% endblock %}
+{% block content %}
+{% if wiz %}{{ progress(wiz) }}{% else %}
+<p class="wiz-crumb"><a href="{{ url_for('setup.tools') }}">Tools</a> <span class="muted">/</span> {{ t.name }}</p>
+{% endif %}
+<header class="wiz-hero">
+  <span class="wiz-ico">{{ tool_ico(t.slug) }}</span>
+  <div><p class="wiz-kicker">Tool</p><h1>{{ t.name }}</h1></div>
+  {% if on %}<span class="tag add">eingeschaltet</span>{% elif not known and not wiz %}<span class="tag warn-tag">neu</span>{% else %}<span class="tag muted-tag">ausgeschaltet</span>{% endif %}
+</header>
+<p class="wiz-about">{{ t.about or t.description }}</p>
+
+{% if not on %}
+<section class="card">
+  <h2>Das braucht es</h2>
+  {% if acc.needs or acc.optional or t.note %}
+  <ul class="wiz-needs">
+    {% for name, title, ok in acc.needs %}
+    <li><span><b>{{ title }}</b> <span class="muted small">nötig</span></span>
+        {% if ok %}<span class="tag add">schon eingerichtet</span>{% else %}<span class="tag muted-tag">frage ich gleich ab</span>{% endif %}</li>
+    {% endfor %}
+    {% for name, title, ok in acc.optional %}
+    <li><span><b>{{ title }}</b> <span class="muted small">optional</span></span>
+        {% if ok %}<span class="tag add">schon eingerichtet</span>{% else %}<span class="tag muted-tag">kann später dazu</span>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% if t.note %}<p class="small muted wiz-note">{{ t.note }}</p>{% endif %}
+  {% else %}
+  <p class="muted">Nichts. Dieses Tool läuft ohne Zugangsdaten.</p>
+  {% endif %}
+</section>
+
+<form method="post" class="wiz-nav">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  {% if wiz %}<input type="hidden" name="w" value="1">{{ back_btn(wiz) }}
+  {% else %}<a class="btn ghost" href="{{ url_for('setup.tools') }}">Zurück</a>{% endif %}
+  <span class="wiz-choice">
+    {% if wiz %}<button class="btn" name="action" value="off">Überspringen</button>{% endif %}
+    <button class="btn primary" name="action" value="on">{{ t.name }} einschalten</button>
+  </span>
+</form>
+
+{% else %}
+{% if acc.missing %}
+<div class="flash warn" role="status">{{ ico('alert') }}<span>{{ t.name }} ist eingeschaltet. Es fehlt noch der Zugang zu
+  {{ acc.missing | join(' und ') }} – bis dahin zeigt das Tool nur einen Hinweis.</span></div>
+{% elif acc.needs %}
+<div class="flash ok" role="status">{{ ico('check') }}<span>{{ t.name }} ist eingeschaltet und verbunden.</span></div>
+{% endif %}
+{% if t.note %}<p class="small muted wiz-note">{{ t.note }}</p>{% endif %}
+
+{% for name, title, ok in acc.needs %}
+{% if ok %}
+<details class="card">
+  <summary><h2>{{ title }}</h2><span class="tag add">eingerichtet</span></summary>
+  {{ integration(name, cfg, ok, back) }}
+</details>
+{% else %}
+<section class="card highlight">
+  <div class="card-head" id="{{ name }}"><h2>{{ title }}</h2><span class="tag warn-tag">fehlt noch</span></div>
+  {{ integration(name, cfg, ok, back) }}
+</section>
+{% endif %}
+{% endfor %}
+
+{% for name, title, ok in acc.optional %}
+<details class="card">
+  <summary><h2>{{ title }}</h2>{% if ok %}<span class="tag add">eingerichtet</span>{% else %}<span class="tag muted-tag">optional</span>{% endif %}</summary>
+  {{ integration(name, cfg, ok, back) }}
+</details>
+{% endfor %}
+
+{% if t.more %}
+<section class="card">
+  <h2>Feinschliff im Tool</h2>
+  <p class="muted">Der Rest wird im Tool selbst eingestellt – das geht auch später in Ruhe:</p>
+  <div class="row"><a class="btn" href="{{ url_for(t.more[0]) }}" {{ 'target=_blank rel=noopener' if wiz }}>{{ t.more[1] }}{{ ico('external') if wiz }}</a></div>
+</section>
+{% endif %}
+
+<form method="post" class="wiz-nav" {% if not wiz %}data-confirm="{{ t.name }} ausschalten? Die Daten bleiben erhalten."{% endif %}>
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  {% if wiz %}<input type="hidden" name="w" value="1">{{ back_btn(wiz) }}
+  <span class="wiz-choice">
+    <button class="btn ghost" name="action" value="off">Doch nicht</button>
+    <a class="btn primary" href="{{ wiz.next }}">Weiter{{ ico('chevron') }}</a>
+  </span>
+  {% else %}
+  <button class="btn ghost danger" name="action" value="off">Ausschalten</button>
+  <span class="wiz-choice">
+    <a class="btn" href="{{ url_for('setup.tools') }}">Alle Tools</a>
+    <a class="btn primary" href="{{ url_for(t.endpoint) }}">{{ t.name }} öffnen{{ ico('chevron') }}</a>
+  </span>
+  {% endif %}
+</form>
+{% endif %}
+{% endblock %}

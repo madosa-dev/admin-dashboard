@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="de" data-mode="{{ 'dark' if look.mode == 'dark' else 'light' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  {% if public %}<meta name="robots" content="noindex, nofollow">{% endif %}
+  {% with mode = look.mode, colors = look.colors %}{% include "_mode.html" %}{% endwith %}
+  <title>{{ title if public else 'Tonies' }}</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧸</text></svg>">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='family-icon.png') }}?v={{ version }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ version }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='family.css') }}?v={{ version }}">
+</head>
+<body class="family shop-page tonie-page theme-{{ look.theme }}">
+{% from "family/_icons.html" import icon %}
+
+{# Kopf einer Figur: Bild, Serie, Titel, Eckdaten, Anriss der Beschreibung #}
+{% macro head(c, more) %}
+  <span class="tn-pic">{% if c.image %}<img src="{{ c.image }}" alt="" width="88" height="88" loading="lazy" decoding="async" referrerpolicy="no-referrer">{% else %}{{ icon('tonie') }}{% endif %}</span>
+  <span class="tn-txt">
+    {% if c.series or c.new or (c.manual and public) %}<span class="tn-over">{% if c.series %}<small class="tn-series">{{ c.series }}</small>{% endif %}{% if c.new %}<span class="tn-new">Neu</span>{% endif %}{% if c.manual and public %}<span class="tn-wrap">noch verpackt</span>{% endif %}</span>{% endif %}
+    <b class="tn-title">{{ c.title }}</b>
+    {% if c.meta %}<span class="tn-meta">{{ c.meta }}</span>{% endif %}
+    {% if c.desc %}<span class="tn-teaser">{{ c.desc }}</span>{% endif %}
+  </span>
+  {% if more %}{{ icon('down', 'tn-chev') }}{% endif %}
+{% endmacro %}
+
+{# eine Figur als Karte; ohne Text, Titelliste und Link bleibt sie eine einfache Zeile #}
+{% macro card(c) %}
+    {% set more = c.desc or c.tracks or c.web or (c.manual and not public) or c.heard %}
+    <li class="tn-item" data-q="{{ c.q }}">
+      {% if more %}
+      <details class="tile tn-card" name="figur">
+        <summary>{{ head(c, true) }}</summary>
+        <div class="tn-more">
+          {% if c.desc %}<p class="tn-desc">{{ c.desc }}</p>{% endif %}
+          {% if c.heard %}<p class="tn-heard">{{ icon('play') }}<span>{{ c.heard }}</span></p>{% endif %}
+          {% if c.tracks %}
+          <h3>Inhalt</h3>
+          <ol class="tn-tracks">{% for t in c.tracks %}<li>{{ t }}</li>{% endfor %}</ol>
+          {% endif %}
+          {% if c.web %}<a class="tn-link" href="{{ c.web }}" target="_blank" rel="noopener noreferrer">{{ icon('external') }}<span>Mehr bei tonies.com</span></a>{% endif %}
+          {% if c.manual and not public %}
+          <p class="tn-manual"><span>Noch verpackt – von Hand eingetragen</span>
+            <button type="button" class="text-btn tn-remove" data-key="{{ c.key }}" data-title="{{ c.title }}">Entfernen</button></p>
+          {% endif %}
+        </div>
+      </details>
+      {% else %}
+      <div class="tile tn-card"><div class="tn-row">{{ head(c, false) }}</div></div>
+      {% endif %}
+    </li>
+{% endmacro %}
+{% set wrapped = [] if public else (items | selectattr('manual') | list) %}
+
+<header class="shop-head">
+  {% if not public %}{% set fb = family_back() %}{% if fb %}<a class="ibtn" href="{{ fb }}" aria-label="Zur Familien-Seite">{{ icon('home') }}</a>{% endif %}
+  {% elif not outside %}<a class="ibtn" href="{{ url_for('tonies.index') }}" aria-label="Zurück zu den Tonies">{{ icon('left') }}</a>{% endif %}
+  <h1>{{ icon('tonie') }}<span>{{ title if public else 'Tonies' }}</span></h1>
+  {% if not public %}
+  <button type="button" class="ibtn" id="add-open" aria-label="Noch verpackte Figur eintragen">{{ icon('plus') }}</button>
+  {% if is_admin() %}<a class="ibtn" href="{{ url_for('tonies.settings') }}" aria-label="Einrichten">{{ icon('sliders') }}</a>{% endif %}
+  {% endif %}
+</header>
+
+<main class="shop-main tn-main">
+  {% if closed %}
+  <p class="empty tn-empty">Diese Liste ist gerade nicht freigegeben.</p>
+  {% elif not items %}
+  <p class="empty tn-empty">{% if public %}Hier steht noch keine Figur.{% elif synced %}Noch keine Figuren – Home Assistant meldet keine Tonies.
+    Gekauft, aber noch verpackt? Unten lässt sie sich eintragen.{% else %}Noch nicht mit Home Assistant abgeglichen.
+    {% if is_admin() %}Unter „Einrichten“ lässt sich der Abgleich anstoßen.{% endif %}{% endif %}</p>
+  {% else %}
+  <p class="tn-lead">{% if public %}Diese Figuren haben wir schon: {{ count_text }}.{% else %}{{ count_text }}{% endif %}
+    {% if not public %}<a class="text-btn" href="{{ url_for('tonies.public') }}">So sehen es die anderen</a>{% endif %}</p>
+  {% if hits and not public %}
+  <a class="shop-chip tn-rank" href="{{ url_for('tonies.ranking') }}">{{ icon('star') }}<span>Hitliste – was am meisten gehört wird</span>{{ icon('right', 'chev') }}</a>
+  {% endif %}
+  <div class="bk-search tn-search" role="search">
+    <input id="q" type="search" enterkeyhint="search" maxlength="60" autocomplete="off" spellcheck="false"
+           placeholder="Figur suchen, z. B. Benjamin" aria-label="Figur in der Liste suchen">
+  </div>
+  <p class="tn-none" id="none" role="status" hidden></p>
+
+  <ul class="tn-list" id="list">
+    {% for c in items if public or not c.manual %}{{ card(c) }}{% endfor %}
+  </ul>
+  {% if wrapped %}
+  {# noch verpackt: im Haus eingeklappt, damit die Kinder am Tablet nicht darüber stolpern – die Suche oben findet sie trotzdem #}
+  <details class="tn-wrapped" id="wrapped">
+    <summary><span>Noch verpackt</span><span class="n">· {{ wrapped | length }}</span>{{ icon('down', 'tn-chev') }}</summary>
+    <p class="tn-wnote">Gekauft, aber noch nicht verschenkt. In der geteilten Liste stehen sie schon mit – hier bleiben sie eingeklappt.
+       Steht eine davon zum ersten Mal auf der Box, wandert sie von selbst nach oben.</p>
+    <ul class="tn-list">
+      {% for c in wrapped %}{{ card(c) }}{% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+  {% endif %}
+  {% if public and not closed %}<p class="tn-foot">Bilder und Texte: tonies.com</p>{% endif %}
+  {% if not public %}<button type="button" class="sv-new tn-addline" id="add-open2">{{ icon('plus') }}<span>Noch verpackte Figur eintragen</span></button>{% endif %}
+</main>
+
+{% if not public %}
+<section class="shop-view tn-add" id="add" role="dialog" aria-modal="true" aria-labelledby="add-title" hidden>
+  <div class="sv-in">
+    <div class="sv-head">
+      <button type="button" class="ibtn" id="add-close" aria-label="Schließen">{{ icon('x') }}</button>
+      <h2 id="add-title">Noch verpackt</h2>
+    </div>
+    <p class="sv-intro">Für Figuren, die gekauft sind, aber erst später verschenkt werden. Sie stehen dann gleich in der geteilten Liste –
+       damit sie niemand noch einmal kauft. Alles, was schon auf der Box stand, kommt von selbst.</p>
+    <div class="bk-search">
+      <input id="add-q" type="search" enterkeyhint="search" maxlength="80" autocomplete="off" spellcheck="false"
+             placeholder="Serie oder Titel" aria-label="Im Katalog suchen">
+    </div>
+    <p class="shop-note" id="add-msg" role="status" hidden></p>
+    <div class="tile" id="add-tile" hidden><ul class="bk-hits tn-hits" id="add-hits"></ul></div>
+  </div>
+</section>
+{% endif %}
+
+<template id="ic-tonie">{{ icon('tonie') }}</template>
+<template id="ic-check">{{ icon('check') }}</template>
+
+<script>
+(() => {
+  "use strict";
+  const $ = id => document.getElementById(id);
+  // wie tonie_api.norm(): klein, ohne Akzente und Satzzeichen – „Blümchen“ findet auch „Bluemchen“
+  const norm = t => String(t || "").toLowerCase().replace(/ß/g, "ss").replace(/ae/g, "a").replace(/oe/g, "o").replace(/ue/g, "u")
+    .normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  const placeholder = () => $("ic-tonie").content.firstElementChild.cloneNode(true);
+
+  // Bild lädt nicht (Adresse veraltet, kein Netz): Platzhalter statt kaputtem Bild
+  function guard(img) {
+    const swap = () => img.replaceWith(placeholder());
+    if (img.complete && img.naturalWidth === 0 && img.currentSrc) swap();
+    else img.addEventListener("error", swap, {once: true});
+  }
+  document.querySelectorAll(".tn-pic img").forEach(guard);
+
+  // --- Suche in der Liste: jedes Wort muss vorkommen ---
+  // Noch Verpacktes liegt eingeklappt darunter. Die Suche findet es trotzdem und klappt die Gruppe dafür auf –
+  // sonst hieße es „haben wir noch nicht“ bei einer Figur, die schon im Schrank liegt.
+  const q = $("q"), none = $("none"), wr = $("wrapped");
+  if (wr && location.hash === "#wrapped") { wr.open = true; wr.dataset.keep = "1"; }   // eben eingetragen: gleich zeigen
+  if (q) {
+    const items = [...document.querySelectorAll(".tn-item")];
+    const packed = new Set(wr ? wr.querySelectorAll(".tn-item") : []);
+    if (wr) wr.addEventListener("toggle", () => { if (!q.value.trim()) wr.dataset.keep = wr.open ? "1" : ""; });
+    const filter = () => {
+      const words = norm(q.value).split(" ").filter(Boolean);
+      let shown = 0, inPacked = 0;
+      for (const li of items) {
+        const hit = words.every(w => li.dataset.q.includes(w));
+        li.hidden = !hit;
+        if (hit) { shown++; if (packed.has(li)) inPacked++; }
+      }
+      if (wr) {
+        wr.hidden = words.length > 0 && !inPacked;
+        wr.open = words.length ? inPacked > 0 : wr.dataset.keep === "1";
+      }
+      none.hidden = shown > 0;
+      if (!shown) none.textContent = "Keine Figur passt zu „" + q.value.trim() + "“ – die haben wir noch nicht.";
+    };
+    q.addEventListener("input", filter);
+    q.addEventListener("keydown", e => { if (e.key === "Enter") q.blur(); });
+    filter();
+  }
+
+  {% if not public %}
+  // --- Noch verpackte Figur eintragen und wieder entfernen ---
+  const CSRF = {{ csrf_token() | tojson }};
+  const URL_SEARCH = {{ url_for('tonies.search') | tojson }}, URL_ADD = {{ url_for('tonies.add') | tojson }},
+        URL_REMOVE = {{ url_for('tonies.remove') | tojson }};
+  async function call(url, body) {
+    try {
+      const r = await fetch(url, {method: "POST", cache: "no-store", body: JSON.stringify(body),
+                                  headers: {"Content-Type": "application/json", "X-CSRF-Token": CSRF}});
+      const type = r.headers.get("Content-Type") || "";
+      if (!type.includes("json")) return {error: r.status === 400 ? "Seite bitte neu laden." : "Abgemeldet? Seite neu laden."};
+      return await r.json();
+    } catch (e) {
+      return {error: "Keine Verbindung zum Dashboard."};
+    }
+  }
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text) e.textContent = text;
+    return e;
+  }
+  const view = $("add"), addQ = $("add-q"), hits = $("add-hits"), tile = $("add-tile"), msg = $("add-msg");
+  const say = text => { msg.hidden = !text; msg.textContent = text || ""; };
+  function open(show) {
+    view.hidden = !show;
+    document.body.classList.toggle("view-open", show);
+    if (show) addQ.focus();
+  }
+  $("add-open").addEventListener("click", () => open(true));
+  $("add-open2").addEventListener("click", () => open(true));
+  $("add-close").addEventListener("click", () => open(false));
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !view.hidden) open(false); });
+
+  let timer = 0, turn = 0;
+  async function search() {
+    const text = addQ.value.trim(), mine = ++turn;
+    if (norm(text).replace(/ /g, "").length < 2) { hits.replaceChildren(); tile.hidden = true; say(""); return; }
+    const d = await call(URL_SEARCH, {q: text});
+    if (mine !== turn) return;                        // inzwischen wurde weitergetippt
+    hits.replaceChildren();
+    if (d.error) { tile.hidden = true; say(d.error); return; }
+    say(d.hits.length ? "" : "Im Katalog steht dazu keine Figur.");
+    tile.hidden = !d.hits.length;
+    for (const h of d.hits) {
+      const li = el("li"), b = el("button", "bk-hit tn-hit");
+      b.type = "button";
+      const pic = el("span", "tn-pic sm");
+      if (h.image) {
+        const img = el("img");
+        img.alt = ""; img.loading = "lazy"; img.referrerPolicy = "no-referrer"; img.src = h.image;
+        pic.append(img); guard(img);
+      } else pic.append(placeholder());
+      const txt = el("span", "txt");
+      txt.append(el("b", "", h.title));
+      const sub = [h.series !== h.title ? h.series : "", h.meta].filter(Boolean).join(" · ");
+      if (sub) txt.append(el("small", "", sub));
+      b.append(pic, txt);
+      if (h.have) {
+        b.disabled = true;
+        const mark = el("span", "bk-hy tn-have", "schon da");
+        mark.prepend($("ic-check").content.firstElementChild.cloneNode(true));
+        b.append(mark);
+      } else b.addEventListener("click", async () => {
+        b.disabled = true;
+        const r = await call(URL_ADD, {article: h.article});
+        if (r.error) { b.disabled = false; say(r.error); return; }
+        location.hash = "wrapped";               // nach dem Neuladen ist „Noch verpackt“ aufgeklappt
+        location.reload();
+      });
+      li.append(b); hits.append(li);
+    }
+  }
+  addQ.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(search, 300); });
+  addQ.addEventListener("keydown", e => { if (e.key === "Enter") { clearTimeout(timer); search(); addQ.blur(); } });
+
+  document.querySelectorAll(".tn-remove").forEach(b => b.addEventListener("click", async () => {
+    if (!confirm("„" + b.dataset.title + "“ aus der Liste entfernen?")) return;
+    b.disabled = true;
+    const r = await call(URL_REMOVE, {key: b.dataset.key});
+    if (r.error) { b.disabled = false; alert(r.error); return; }
+    location.reload();
+  }));
+  {% endif %}
+})();
+</script>
+</body>
+</html>

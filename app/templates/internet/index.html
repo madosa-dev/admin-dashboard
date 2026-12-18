@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}Internet · Admin-Dashboard{% endblock %}
+{% macro mbit(v) %}{{ '%.0f' | format(v) if v is not none else '–' }}{% endmacro %}
+{% block content %}
+<div class="card-head">
+  <h1>Internet-Qualität</h1>
+  <div class="row tight no-print">
+    <div class="seg">{% for d in (7, 30, 90) %}<a href="?days={{ d }}" class="{{ 'active' if days == d }}">{{ d }} Tage</a>{% endfor %}</div>
+    <form method="post" action="{{ url_for('.run_now') }}" class="inline">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="btn" onclick="this.textContent='Messe … (ca. 20 s)'">Jetzt messen</button></form>
+    <a class="btn ghost" href="?days={{ days }}&report=1">Bericht</a>
+  </div>
+</div>
+
+{% if p.outage_start %}<div class="flash error">Seit {{ p.outage_start | ts }} ist das Internet nicht erreichbar.</div>{% endif %}
+
+<div class="grid score">
+  <div class="card score-card"><span class="big">{{ mbit(st.down.avg if st.down else none) }}</span>Ø Download Mbit/s
+    {% if st.pct_of_booked is defined %}<br><span class="small {{ 'warn-text' if st.pct_of_booked < 90 else 'muted' }}">{{ '%.0f' | format(st.pct_of_booked) }} % von {{ s.booked_down }} gebucht</span>{% endif %}</div>
+  <div class="card score-card"><span class="big">{{ mbit(st.up.avg if st.up else none) }}</span>Ø Upload Mbit/s</div>
+  <div class="card score-card"><span class="big">{{ mbit(st.ping.avg if st.ping else none) }}</span>Ø Ping ms</div>
+  <div class="card score-card {{ 'bad' if outages else 'good' }}"><span class="big">{{ outages | length }}</span>Ausfälle ({{ days }} T)</div>
+</div>
+
+{% if report %}
+<section class="card">
+  <h2>Bericht – letzte {{ days }} Tage</h2>
+  <table class="table compact">
+    <tr><td>Messungen</td><td>{{ st.count }} ({{ st.failed }} fehlgeschlagen)</td></tr>
+    {% if st.down %}<tr><td>Download Ø / min / max</td><td>{{ mbit(st.down.avg) }} / {{ mbit(st.down.min) }} / {{ mbit(st.down.max) }} Mbit/s{% if s.booked_down %} (gebucht {{ s.booked_down }}){% endif %}</td></tr>{% endif %}
+    {% if st.up %}<tr><td>Upload Ø / min / max</td><td>{{ mbit(st.up.avg) }} / {{ mbit(st.up.min) }} / {{ mbit(st.up.max) }} Mbit/s{% if s.booked_up %} (gebucht {{ s.booked_up }}){% endif %}</td></tr>{% endif %}
+    {% if st.below90 is defined %}<tr><td>Unter 90 % / 50 % der gebuchten Geschwindigkeit</td><td>{{ st.below90 }} / {{ st.below50 }} von {{ st.count - st.failed }} Messungen</td></tr>{% endif %}
+    <tr><td>Ausfälle (Internet nicht erreichbar)</td><td>{{ outages | length }}{% for o in outages[:10] %}<br><span class="small">{{ o.start | ts }} – {{ o.end | ts('%H:%M') }} ({{ ((o.end - o.start) // 60) }} Min)</span>{% endfor %}</td></tr>
+    <tr><td>Verbindungsereignisse der FRITZ!Box</td><td>{{ reconnects | length }}</td></tr>
+  </table>
+  <p class="small muted">Gemessen über speed.cloudflare.com aus dem Heimnetz (vom Container des Dashboards, per LAN). Für eine rechtlich verwertbare Minderung
+     verlangt die Bundesnetzagentur Messungen mit ihrer App „Breitbandmessung“ (Desktop, per LAN-Kabel) – dieser Bericht ist
+     ein guter Beleg fürs Gespräch mit dem Anbieter.</p>
+  <button class="btn no-print" onclick="window.print()">Drucken / als PDF speichern</button>
+</section>
+{% endif %}
+
+<section class="card"><h2>Download</h2>{{ charts.down }}</section>
+<section class="card"><h2>Upload</h2>{{ charts.up }}</section>
+<section class="card"><h2>Ping (stündlicher Mittelwert, Prüfung jede Minute)</h2>{{ charts.ping }}</section>
+
+<div class="grid two">
+<section class="card">
+  <h2>Ausfälle</h2>
+  {% for o in outages %}
+    <p class="small"><span class="dot bad"></span> {{ o.start | ts }} – {{ o.end | ts('%H:%M') }} · {{ ((o.end - o.start) // 60) }} Min</p>
+  {% else %}<p class="muted small">Kein Ausfall erkannt.</p>{% endfor %}
+</section>
+<section class="card">
+  <h2>FRITZ!Box-Ereignisse</h2>
+  {% for r in reconnects[:20] %}<p class="small"><span class="muted">{{ r.ts | ts }}</span> {{ r.msg }}</p>
+  {% else %}<p class="muted small">Keine Verbindungsereignisse im Zeitraum.</p>{% endfor %}
+</section>
+</div>
+
+<section class="card">
+  <h2>Messungen</h2>
+  <div class="table-wrap"><table class="table compact">
+    <thead><tr><th>Zeit</th><th>Download</th><th>Upload</th><th>Ping</th></tr></thead>
+    <tbody>
+    {% for t in tests %}
+      <tr><td class="small">{{ t.ts | ts }}</td>
+        {% if t.error %}<td colspan="3" class="error-text small">{{ t.error }}</td>
+        {% else %}<td class="{{ 'warn-text' if s.booked_down and t.down < 0.5 * s.booked_down }}">{{ t.down }} Mbit/s</td><td>{{ t.up }} Mbit/s</td><td>{{ t.ping }} ms</td>{% endif %}</tr>
+    {% else %}<tr><td colspan="4" class="muted">Noch keine Messung – „Jetzt messen“ oder bis zum nächsten automatischen Test warten.</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</section>
+
+<details class="card no-print">
+  <summary><h2>Einstellungen</h2></summary>
+  <form method="post" action="{{ url_for('.save_settings') }}" class="stack">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <div class="row">
+      <label>Gebucht Download (Mbit/s) <input name="booked_down" value="{{ s.booked_down or '' }}" size="6" placeholder="1000"></label>
+      <label>Gebucht Upload (Mbit/s) <input name="booked_up" value="{{ s.booked_up or '' }}" size="6" placeholder="50"></label>
+      <label>Speedtest alle … Stunden <input name="interval_h" value="{{ s.interval_h }}" size="3"></label>
+    </div>
+    <label class="check"><input type="checkbox" name="enabled" value="1" {{ 'checked' if s.enabled }}> Automatische Speedtests
+      <span class="muted small">(je Test ca. 120 MB – bei 6 h rund 15 GB im Monat)</span></label>
+    <div><button class="btn">Speichern</button></div>
+  </form>
+</details>
+{% endblock %}

@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · Admin-Dashboard{% endblock %}
+{% block content %}
+<h1>{{ title }}</h1>
+<section class="card warn">
+  <p>Für dieses Tool fehlt noch der Zugang zu <strong>{{ {'proxmox': 'Proxmox', 'npm': 'Nginx Proxy Manager', 'fritzbox': 'FRITZ!Box', 'ionos': 'IONOS', 'arr': 'den Medien-Apps (Radarr, Sonarr, Seerr …)', 'homeassistant': 'Home Assistant'}[what] }}</strong>.</p>
+  <a class="btn primary" href="{{ url_for('settings.index') }}#{{ what }}">Jetzt einrichten</a>
+</section>
+{% endblock %}

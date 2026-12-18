@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Import · DynDNS · Admin-Dashboard{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('.index') }}">← zurück zu DynDNS</a></p>
+<h1>Records aus IONOS übernehmen</h1>
+<p class="muted">Alle A/AAAA-Records deiner Zonen. Wähle die aus, die per DynDNS auf deinen Home-Server zeigen sollen.</p>
+
+<form method="post" class="card">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <table class="table rows-m">
+    <thead><tr>
+      <th><input type="checkbox" id="all" title="alle auswählen"></th>
+      <th>Name</th><th>IPv4</th><th>IPv6</th>
+    </tr></thead>
+    <tbody>
+    {% for name, recs, present in rows %}
+      <tr class="{{ 'muted' if present }}">
+        <td class="lead">{% if present %}✓{% else %}<input type="checkbox" name="domain" value="{{ name }}">{% endif %}</td>
+        <td>{{ name }}{% if present %} <span class="small">(schon in der Liste)</span>{% endif %}</td>
+        <td class="mono inl" data-label="IPv4">{{ recs.A | join(', ') }}</td>
+        <td class="mono inl" data-label="IPv6">{{ recs.AAAA | join(', ') }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="4" class="muted">Keine A/AAAA-Records gefunden.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <button class="btn primary">Ausgewählte übernehmen &amp; anwenden</button>
+</form>
+{% endblock %}
+{% block scripts %}
+<script>
+  document.getElementById("all")?.addEventListener("change", e =>
+    document.querySelectorAll("input[name=domain]").forEach(c => (c.checked = e.target.checked)));
+</script>
+{% endblock %}

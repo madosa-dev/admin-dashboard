@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% from "_ui.html" import ico, tool_ico %}
+{% block title %}Tools · Admin-Dashboard{% endblock %}
+{% block content %}
+<div class="card-head">
+  <h1>Tools</h1>
+  <form method="post" action="{{ url_for('setup.again') }}" class="inline">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <button class="btn">Assistent noch einmal durchgehen</button>
+  </form>
+</div>
+<p class="muted small">{{ n_on }} von {{ n_all }} eingeschaltet. Antippen zeigt, was ein Tool bringt und braucht – dort schaltest du es ein oder aus.
+   Ausgeschaltete Tools behalten ihre Daten.</p>
+
+{% for group, items in groups %}
+<section class="card">
+  <h2>{{ group }}</h2>
+  <ul class="tool-list">
+  {% for t, on, missing, new in items %}
+    <li><a class="tool-row" href="{{ url_for('setup.tool', slug=t.slug) }}">
+      <span class="tool-ico">{{ tool_ico(t.slug) }}</span>
+      <span class="tool-main"><b>{{ t.name }}</b><small>{{ t.description }}</small></span>
+      {% if on and missing %}<span class="tool-status tone-warn">an · Zugang fehlt</span>
+      {% elif on %}<span class="tool-status tone-ok"><i class="dot up"></i>an</span>
+      {% elif new %}<span class="tool-status"><span class="tag warn-tag">neu</span></span>
+      {% else %}<span class="tool-status tone-idle"><i class="dot off"></i>aus</span>{% endif %}
+      {{ ico('chevron', 'chev') }}
+    </a></li>
+  {% endfor %}
+  </ul>
+</section>
+{% endfor %}
+{% endblock %}

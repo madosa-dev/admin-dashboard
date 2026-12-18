@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% block title %}Tonies einrichten · Admin-Dashboard{% endblock %}
+{% block content %}
+<div class="card-head">
+  <h1>Tonies einrichten</h1>
+  <a class="btn" href="{{ url_for('tonies.index') }}">Zum Tool →</a>
+</div>
+
+<section class="card">
+  <h2>Woher die Liste kommt</h2>
+  <ul class="small">
+    <li><strong>Bestand</strong> {% if ha_ok %}<span class="tag add">Home Assistant eingerichtet</span>{% else %}<span class="tag muted-tag">Home Assistant fehlt</span>{% endif %}:
+        aus Home Assistant, Integration „Toniebox“ (HACS). Jede Figur, die im Tonie-Konto des Haushalts steht, kommt von selbst –
+        abgeglichen wird alle sechs Stunden.</li>
+    <li><strong>Serie, Alter, Laufzeit, Titelliste</strong>: aus einem offenen Figuren-Katalog, einmal in der Woche neu geholt.</li>
+    <li><strong>Beschreibung</strong>: ein kurzer Anriss von der Produktseite bei tonies.com, je Figur einmal geholt – mit Link zur ganzen Seite.</li>
+    <li><strong>Noch verpackt</strong>: Figuren, die gekauft sind, aber erst später verschenkt werden, trägt man auf der Seite von Hand ein
+        (Plus oben oder der Knopf am Ende). In der geteilten Liste stehen sie gleich mit; im Haus liegen sie eingeklappt unter „Noch verpackt“,
+        damit die Kinder nicht darüber stolpern. Steht die Figur zum ersten Mal auf der Box, wird sie von selbst zur normalen Figur.</li>
+  </ul>
+  {% if not ha_ok %}
+  <p class="small">Home Assistant unter <a href="{{ url_for('settings.index') }}#homeassistant">Einstellungen</a> eintragen.</p>
+  {% endif %}
+</section>
+
+<section class="card stack">
+  <h2>Abgleich</h2>
+  {% if s.sync.error %}<div class="flash error">{{ s.sync.error }}</div>{% endif %}
+  {% if s.sync.catalog_error %}<div class="flash error">Katalog: {{ s.sync.catalog_error }}</div>{% endif %}
+  <p class="small">
+    {% if s.sync.at %}Zuletzt abgeglichen {{ s.sync.at | ago }}: {{ s.sync.count }} Tonies aus Home Assistant.{% else %}Noch nie abgeglichen.{% endif %}
+    {% if catalog_at %}Katalog von {{ catalog_at | ts }} mit {{ catalog_count }} Figuren.{% else %}Der Katalog ist noch nicht geholt.{% endif %}
+    {% if waiting %}{{ waiting }} {{ 'Beschreibung wird' if waiting == 1 else 'Beschreibungen werden' }} gerade im Hintergrund geholt.{% endif %}
+  </p>
+  <form method="post" action="{{ url_for('tonies.save_settings') }}" class="row">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <button class="btn primary" name="act" value="sync" {{ 'disabled' if not ha_ok }}>Jetzt abgleichen</button>
+    <button class="btn" name="act" value="catalog" {{ 'disabled' if not ha_ok }}>Katalog neu holen</button>
+  </form>
+</section>
+
+<section class="card stack">
+  <h2>Hitliste</h2>
+  {% if heard.error %}<div class="flash error">{{ heard.error }}</div>{% endif %}
+  <p class="small">
+    {% if heard.since %}Gezählt wird seit {{ heard.since | ts('%d.%m.%Y') }}: {{ heard.count }}-mal gehört.
+      Zuletzt eingelesen {{ heard.at | ago }}{% if heard.boxes %} von {{ heard.boxes | join(' und ') }}{% endif %}.
+    {% else %}Noch nichts gezählt{% if not ha_ok %} – braucht Home Assistant{% endif %}.{% endif %}
+  </p>
+  <p class="small muted">Die Tonieboxen melden über Home Assistant, welche Figur gerade draufsteht und ob sie spielt. Alle fünf Minuten liest
+     das Dashboard den Verlauf nach – war es eine Weile aus, holt es nach, was Home Assistant noch aufbewahrt (üblich: zehn Tage).
+     Als gehört zählt, was mindestens {{ heard.min }} Sekunden lief; kurz abgehoben und binnen {{ heard.gap }} Minuten wieder draufgestellt bleibt
+     dasselbe Mal. Die Hitliste sehen nur Angemeldete (auch das Familien-Konto) – in der geteilten Liste steht davon nichts.</p>
+  <div class="row"><a class="btn" href="{{ url_for('tonies.ranking') }}">Zur Hitliste →</a></div>
+</section>
+
+<form method="post" action="{{ url_for('tonies.save_settings') }}" class="card stack">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <h2>Liste teilen</h2>
+  <p class="small muted">Für Oma, Opa, Tanten und Onkel: eine Seite nur zum Ansehen, ohne Anmeldung – damit niemand eine Figur doppelt kauft.
+     Zu sehen sind Bild, Serie, Titel und Beschreibung. Kreativ-Tonies stehen dort nur als „Kreativ-Tonie“, ohne ihren eigenen Namen;
+     ausgeblendete Figuren fehlen, noch verpackte stehen mit drin („noch verpackt“).</p>
+  <label class="check"><input type="checkbox" name="share" value="1" {{ 'checked' if s.share }}> Liste ohne Anmeldung zeigen</label>
+  <label>Überschrift der geteilten Seite
+    <input type="text" name="title" value="{{ s.title }}" maxlength="{{ title_max }}" autocomplete="off"></label>
+  <div class="row">
+    <button class="btn primary">Speichern</button>
+    <a class="btn" href="{{ url_for('tonies.public') }}">Vorschau</a>
+  </div>
+  {% if port %}
+  <p class="small">Port <code>{{ port }}</code> zeigt nur diese Liste – ohne Anmeldung, nur lesen, alle anderen Seiten geben dort 404.
+     Solange der Schalter oben aus ist, gibt auch die Liste dort 404.</p>
+  <p class="small">Online stellen über <a href="{{ url_for('services.index') }}">Dienste</a>: Subdomain <code>tonies.…</code> → dieser Container,
+     Port <code>{{ port }}</code>, mit Let's-Encrypt-Zertifikat und „HTTPS erzwingen“. Keine Zugriffsliste nötig. Suchmaschinen sollen die Seite
+     nicht aufnehmen (<code>noindex</code>) – wer die Adresse kennt, kann sie trotzdem öffnen.</p>
+  {% else %}
+  <p class="small muted">Der Tonie-Port ist abgeschaltet (<code>DASHBOARD_TONIE_PORT=0</code>) – die Liste gibt es nur angemeldet.</p>
+  {% endif %}
+</form>
+
+<section class="card">
+  <div class="card-head"><h2>Figuren</h2></div>
+  {% if rows %}
+  <p class="small">{{ n.figures }} {{ 'Figur' if n.figures == 1 else 'Figuren' }}, {{ n.creative }} {{ 'Kreativ-Tonie' if n.creative == 1 else 'Kreativ-Tonies' }}
+     und {{ n.wrapped }} noch verpackt sichtbar.
+     Ausgeblendete stehen in keiner Liste – etwa eine Figur, die verschenkt wurde, aber noch im Tonie-Konto hängt.</p>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th></th><th>Figur</th><th>Woher</th><th>Text</th><th></th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr{% if r.hidden %} class="muted"{% endif %}>
+        <td>{% if r.image %}<img class="tn-thumb" src="{{ r.image }}" alt="" width="44" height="44" loading="lazy" referrerpolicy="no-referrer">{% endif %}</td>
+        <td>{{ r.title }}{% if r.series %}<br><span class="small muted">{{ r.series }}</span>{% endif %}
+            {% if r.article %}<br><code class="small">{{ r.article }}</code>{% endif %}</td>
+        <td class="small">{% if r.manual %}von Hand<br><span class="tag muted-tag">noch verpackt</span>{% else %}Home Assistant{% endif %}
+            {% if r.gone %}<br><span class="tag muted-tag">nicht mehr gemeldet</span>{% endif %}
+            {% if r.hidden %}<br><span class="tag muted-tag">ausgeblendet</span>{% endif %}
+            {% if r.new %}<br><span class="tag add">neu</span>{% endif %}</td>
+        <td class="small">{% if r.kind == 'creative' %}–{% elif r.has_desc %}ja{% elif not r.web %}keine Seite{% elif r.tried %}keiner gefunden{% else %}wird geholt{% endif %}</td>
+        <td class="right">
+          <form method="post" action="{{ url_for('tonies.save_settings') }}" class="row">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="key" value="{{ r.key }}">
+            {% if r.hidden %}<button class="btn small ghost" name="act" value="show">Zeigen</button>
+            {% else %}<button class="btn small ghost" name="act" value="hide">Ausblenden</button>{% endif %}
+            {% if r.manual %}<button class="btn small ghost danger" name="act" value="remove">Entfernen</button>{% endif %}
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <p class="small muted">Noch keine Figur – erst abgleichen.</p>
+  {% endif %}
+</section>
+{% endblock %}

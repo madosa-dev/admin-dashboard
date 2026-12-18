@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}Einkaufen einrichten · Admin-Dashboard{% endblock %}
+{% block content %}
+<div class="card-head">
+  <h1>Einkaufen einrichten</h1>
+  <a class="btn" href="{{ url_for('einkauf.index') }}">Zur Liste →</a>
+</div>
+
+{% if not ha_ok %}
+<div class="card warn">Braucht Home Assistant – unter <a href="{{ url_for('settings.index') }}">Einstellungen</a> Adresse und Zugriffstoken eintragen.</div>
+{% elif error %}
+<div class="flash error">{{ error }}</div>
+{% endif %}
+
+{% if ha_ok %}
+<form method="post" action="{{ url_for('einkauf.save_settings') }}" class="card">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <h2>Listen</h2>
+  <p class="small muted">Jede Einkaufsliste aus Home Assistant (Bring!, Cookidoo, Alexa …) ist dort eine To-do-Liste.
+     Angehakte Listen werden zu einer zusammengeführt; Abhaken geht an alle zurück. Neue Einträge landen in der Liste unter
+     „Hinzufügen“ (nur Listen, die das können). Kurzname: steht klein an Einträgen aus den anderen Listen, z. B. „Cookidoo“.</p>
+  {% if lists %}
+  <div class="table-wrap"><table class="table rows-m">
+    <thead><tr><th>Quelle</th><th>Liste</th><th class="right">offen</th><th>Hinzufügen</th><th>Kurzname</th></tr></thead>
+    <tbody>
+    {% for l in lists %}
+      <tr>
+        <td class="lead"><input type="checkbox" name="source" value="{{ l.id }}" aria-label="{{ l.name }} als Quelle" {{ 'checked' if l.id in s.sources }}></td>
+        <td>{{ l.name }}<br><code class="small muted">{{ l.id }}</code>{% if l.missing %} <span class="small error-text">gibt es nicht mehr</span>{% endif %}</td>
+        <td class="right inl" data-label="offen">{{ l.open }}</td>
+        <td class="inl" data-label="Hinzufügen">{% if l.features is defined and l.features // create % 2 %}<input type="radio" name="add_to" value="{{ l.id }}" aria-label="Neue Einträge in {{ l.name }}" {{ 'checked' if s.add_to == l.id }}>{% else %}<span class="small muted">–</span>{% endif %}</td>
+        <td data-label="Kurzname"><input type="text" name="label_{{ l.id }}" value="{{ s.labels.get(l.id, '') }}" placeholder="{{ l.name[:30] }}" maxlength="30" aria-label="Kurzname für {{ l.name }}"></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  <p class="small muted">Höchstens {{ max_sources }} Listen.</p>
+
+  <h3 class="mt">KI: zusammenfassen und sortieren</h3>
+  <p class="small muted">Eine KI aus Home Assistant (z. B. Claude) fasst zusammen, was die feste Regel nicht erkennt
+     („Zwiebeln 400 g“ + „Zwiebel 2“ → „ca. 6 Stück“), und sortiert nach Abteilungen ({{ cats | join(', ') }}).
+     Nur Anzeige – in Bring! und Cookidoo ändert sie nichts. Gefragt wird im Hintergrund, wenn sich die Liste geändert hat
+     und 20 Sekunden ruhig war; dabei gehen die offenen Einträge über Home Assistant an den KI-Anbieter.</p>
+  {% if ai %}
+  <label>KI-Aufgabe
+    <select name="ki_entity">
+      <option value="">Aus</option>
+      {% for a in ai %}<option value="{{ a.id }}" {{ 'selected' if ki_cfg.entity == a.id }}>{{ a.name }} ({{ a.id }})</option>{% endfor %}
+    </select></label>
+  {% else %}
+  <p class="small muted">Home Assistant hat keine KI-Aufgabe (ai_task). Einrichten: Einstellungen → Geräte &amp; Dienste →
+     „Anthropic“ hinzufügen, dort „KI-Aufgabe“ anlegen.</p>
+  {% endif %}
+  {% if ki_cfg.entity %}
+  <p class="small">Zuletzt gefragt: {{ ki_cfg.at | int | ts if ki_cfg.at else 'noch nie' }}{% if ki_cfg.secs %} ({{ ki_cfg.secs }} s){% endif %},
+     {{ (ki_cfg.groups or []) | length }} Posten, heute {{ (ki_cfg.calls or {}).n or 0 }} Aufrufe.
+     {% if ki_cfg.err %}<br><span class="error-text">{{ ki_cfg.err }}</span>{% endif %}</p>
+  {% endif %}
+  <button class="btn primary">Speichern</button>
+  {% else %}
+  <p class="muted">Home Assistant kennt keine To-do-Listen. Bring! oder Cookidoo dort einrichten: Einstellungen → Geräte &amp; Dienste →
+     Integration hinzufügen → „Bring!“ bzw. „Cookidoo“.</p>
+  {% endif %}
+</form>
+{% endif %}
+
+<section class="card">
+  <div class="card-head"><h2>Stand</h2>
+    <form method="post" action="{{ url_for('einkauf.save_settings') }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="btn small" name="act" value="sync" {{ 'disabled' if not s.sources }}>Jetzt abgleichen</button></form></div>
+  <ul class="small">
+    <li>Zuletzt abgeglichen: {{ s.sync.at | int | ts if s.sync.at else 'noch nie' }}{% if s.sync.err %} – <span class="error-text">{{ s.sync.err }}</span>{% endif %}</li>
+    <li>{{ view.open }} offen, {{ view.rows | selectattr('done') | list | length }} frisch abgehakt, Version {{ view.v }}</li>
+    <li>Warteschlange: {% if queue %}{{ queue | length }} Änderung{{ 'en' if queue | length != 1 }}{% for op in queue if op.err %}<br><span class="error-text">{{ op.err }}</span> (Versuch {{ op.n }}){% endfor %}{% else %}leer{% endif %}</li>
+    <li>Alte Einkaufsliste der Familien-Seite: {{ 'übernommen' if s.migrated else 'wird beim ersten Abgleich übernommen (braucht eine Liste unter „Hinzufügen“)' }}</li>
+  </ul>
+  <p class="small muted">Abgleich alle 30 Sekunden, solange jemand die Liste oder die Familien-Seite offen hat, sonst alle 5 Minuten.
+     Home Assistant fragt Bring! selbst nur alle 90 Sekunden – Änderungen aus der Bring!-App kommen deshalb etwas später an.
+     Was hier abgehakt wird, geht sofort raus.</p>
+</section>
+
+<section class="card">
+  <h2>Läden und Einkäufe</h2>
+  <p class="small muted">Läden legt ihr am Handy an: Knopf „Laden“ über der Liste (nur mit KI, die die Abteilungen liefert). Je Laden gilt
+     eine eigene Reihenfolge der Abteilungen; welcher Laden gerade gilt, wählt jedes Handy selbst.
+     „Einkauf fertig“ am Handy blendet das Abgehakte aus und landet hier.</p>
+  <p class="small">Läden: {{ s.stores | map(attribute='name') | join(', ') if s.stores else 'noch keine' }}</p>
+  {% if trips %}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Wann</th><th>Wer</th><th>Laden</th><th class="right">gekauft</th><th class="right">offen geblieben</th></tr></thead>
+    <tbody>
+    {% for t in trips %}
+      <tr><td>{{ t.at | int | ts }}</td><td>{{ t.who or '–' }}</td><td>{{ t.store or '–' }}</td><td class="right">{{ t.bought }}</td><td class="right">{{ t.left }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <p class="small muted">Noch kein Einkauf mit „Einkauf fertig“ abgeschlossen.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Von unterwegs</h2>
+  {% if shop_port %}
+  <p class="small">Port <code>{{ shop_port }}</code> zeigt nur die Einkaufsliste (dazu Anmelden, Abmelden) – alle anderen Seiten geben dort 404.
+     Angemeldet wird dort nur mit dem <strong>Familien-Passwort</strong>, das Admin-Passwort gilt dort nicht.</p>
+  <p class="small">Einrichten über <a href="{{ url_for('services.index') }}">Dienste</a>: Subdomain <code>einkaufen.…</code> → dieser Container,
+     Port <code>{{ shop_port }}</code>, mit Let's-Encrypt-Zertifikat und „HTTPS erzwingen“. Keine Zugriffsliste nötig.
+     Danach am Handy die Adresse öffnen, anmelden und „Zum Home-Bildschirm“ – über HTTPS bleibt der Bildschirm beim Einkaufen an.</p>
+  {% else %}
+  <p class="small muted">Der Einkaufs-Port ist abgeschaltet (<code>DASHBOARD_SHOP_PORT=0</code>).</p>
+  {% endif %}
+</section>
+{% endblock %}

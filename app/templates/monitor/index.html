@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% from "_ui.html" import ico %}
+{% block title %}Monitor · Admin-Dashboard{% endblock %}
+{% block main_class %}container wide{% endblock %}
+{% block content %}
+<div class="card-head">
+  <h1>Monitor</h1>
+  <form method="post" action="{{ url_for('.run_now') }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <button class="btn" onclick="this.textContent='Prüfe …'">Jetzt prüfen</button>
+  </form>
+</div>
+<p class="muted small">Automatisch alle 5 Minuten · letzte Prüfung: {{ s.last_run | ts if s.last_run else 'noch keine' }}
+  {% if not notify_ok %}· <a href="{{ url_for('settings.index') }}#notify">Benachrichtigungen einrichten</a>, um bei Ausfällen eine Nachricht zu bekommen{% endif %}</p>
+
+<section class="card">
+  <div class="table-wrap">
+  <table class="table rows-m">
+    <thead><tr><th></th><th>Adresse</th><th>Antwort</th><th>Zertifikat</th><th class="hide-m">24 h</th><th class="hide-m">Verlauf (4 h)</th><th></th></tr></thead>
+    <tbody>
+    {% for row in rows %}{% set r = row.r %}
+      <tr>
+        <td class="lead"><span class="dot {{ 'unknown' if not r else ('up' if r.ok else 'bad') }}"></span></td>
+        <td><a href="{{ row.url }}" target="_blank" rel="noopener">{{ row.url.split('//')[1].rstrip('/') }}</a>
+            {% if row.manual %}<span class="tag muted-tag">manuell</span>{% endif %}
+            {% if r and r.error %}<div class="small error-text">{{ r.error }}</div>{% endif %}</td>
+        <td class="small inl" data-label="Antwort">{% if r %}{{ r.code or '–' }} · {{ r.ms }} ms{% else %}–{% endif %}</td>
+        <td class="small inl" data-label="Zertifikat">{% if r and r.cert_days is not none %}
+            <span class="{{ 'error-text' if r.cert_days < 7 else ('warn-text' if r.cert_days < s.cert_warn_days else '') }}">noch {{ r.cert_days }} Tage</span>
+          {% elif r and r.cert_error %}<span class="warn-text">{{ r.cert_error }}</span>{% else %}–{% endif %}</td>
+        <td class="small inl" data-label="24 h">{{ '%.1f' | format(row.uptime) ~ ' %' if row.uptime is not none else '–' }}</td>
+        <td class="hide-m"><div class="spark">{% for h in row.hist %}<i class="{{ 'ok' if h[1] else 'bad' }}" title="{{ h[0] | ts('%H:%M') }} · {{ h[2] }} ms"></i>{% endfor %}</div></td>
+        <td class="right acts-top">
+          <form method="post" action="{{ url_for('.remove') }}" class="inline">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="url" value="{{ row.url }}">
+            <button class="btn ghost small" title="{{ 'Entfernen' if row.manual else 'Ausblenden' }}" aria-label="{{ 'Entfernen' if row.manual else 'Ausblenden' }}">{{ ico('x') }}</button></form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7" class="muted">Noch keine Ziele. {% if npm_ok %}„Jetzt prüfen“ übernimmt alle Dienste aus dem Proxy Manager.{% else %}Unten eine Adresse hinzufügen.{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <form method="post" action="{{ url_for('.add') }}" class="row">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <input name="url" placeholder="Weitere Adresse überwachen, z. B. https://example.de/status" required>
+    <button class="btn">Hinzufügen</button>
+  </form>
+</section>
+
+<details class="card">
+  <summary><h2>Einstellungen</h2></summary>
+  <form method="post" action="{{ url_for('.save_settings') }}" class="stack">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <label class="check"><input type="checkbox" name="include_npm" value="1" {{ 'checked' if s.include_npm }}>
+      Alle aktiven Dienste aus dem Proxy Manager automatisch überwachen</label>
+    <label>Ausfall melden nach so vielen Fehlversuchen in Folge (à 5 Min)
+      <input name="fail_threshold" value="{{ s.fail_threshold }}" size="3"></label>
+    <label>Vor Zertifikatsablauf warnen ab (Tage)
+      <input name="cert_warn_days" value="{{ s.cert_warn_days }}" size="3"></label>
+    <div><button class="btn">Speichern</button></div>
+  </form>
+  {% if hidden %}
+  <hr><p class="small muted">Ausgeblendete Ziele:</p>
+  {% for h in hidden %}
+    <form method="post" action="{{ url_for('.unhide') }}" class="inline">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="url" value="{{ h }}">
+      <button class="btn ghost small">{{ h }} ↺</button></form>
+  {% endfor %}
+  {% endif %}
+</details>
+{% endblock %}

@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+{% from "_ui.html" import ico %}
+{% block title %}Erinnerungen · Admin-Dashboard{% endblock %}
+{% macro when(n) %}{% if n == 0 %}<strong>heute</strong>{% elif n == 1 %}<strong>morgen</strong>{% elif n < 0 %}<span class="muted">vor {{ -n }} Tagen</span>{% else %}in {{ n }} Tagen{% endif %}{% endmacro %}
+{% block content %}
+<h1>Erinnerungen</h1>
+
+<section class="card highlight">
+  <h2>Die nächsten 60 Tage</h2>
+  {% for u in up %}
+    <div class="timeline-row {{ 'soon' if 0 <= u.in_days <= 7 else '' }}">
+      <span class="tl-date">{{ u.date.strftime('%d.%m.') }}<br><span class="small muted">{{ ['Mo','Di','Mi','Do','Fr','Sa','So'][u.date.weekday()] }}</span></span>
+      <span class="tl-main">
+        <span class="small muted">{{ u.label }}</span><br>
+        {% if u.kind == 'birthday' %}<strong>{{ u.item.name }}</strong>{% if u.age %} wird {{ u.age }}{% endif %}
+          {% if u.item.ideas %}<span class="small muted"> · Idee: {{ u.item.ideas }}</span>{% endif %}
+        {% else %}<strong>{{ u.item.title }}</strong>{% if u.item.auto %} <span class="tag muted-tag">automatisch</span>{% endif %}{% endif %}
+      </span>
+      <span class="tl-when">{{ when(u.in_days) }}</span>
+    </div>
+  {% else %}
+    <p class="muted">Nichts in den nächsten 60 Tagen.</p>
+  {% endfor %}
+</section>
+
+<div class="seg tabs">
+  <a href="?tab=fristen" class="{{ 'active' if tab == 'fristen' }}">Fristen ({{ deadlines | length }})</a>
+  <a href="?tab=geburtstage" class="{{ 'active' if tab == 'geburtstage' }}">Geburtstage ({{ birthdays | length }})</a>
+</div>
+
+{% if tab == 'fristen' %}
+{% set e = edit if edit and edit.title is defined else none %}
+<section class="card">
+  <h2>{{ 'Frist bearbeiten' if e else 'Neue Frist' }}</h2>
+  <form method="post" action="{{ url_for('.save_deadline') }}" class="stack wide-stack">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="id" value="{{ e.id if e else '' }}">
+    <div class="row">
+      <label class="grow">Was? <input name="title" value="{{ e.title if e else '' }}" placeholder="z. B. Handyvertrag kündigen bis, TÜV Golf, Perso läuft ab" required></label>
+      <label>Kategorie <select name="category">{% for k, v in cats.items() %}<option value="{{ k }}" {{ 'selected' if e and e.category == k }}>{{ v }}</option>{% endfor %}</select></label>
+    </div>
+    <div class="row">
+      <label>Datum <input type="date" name="date" value="{{ e.date if e else '' }}" required></label>
+      <label>Wiederholung <select name="repeat">{% for k, v in repeats.items() %}<option value="{{ k }}" {{ 'selected' if e and (e.repeat or '') == k }}>{{ v }}</option>{% endfor %}</select></label>
+      <label>Erinnern (Tage vorher) <input name="remind_days" value="{{ e.remind_days if e else 30 }}" size="4"></label>
+    </div>
+    <div class="row">
+      <label class="grow">Notiz <input name="notes" value="{{ e.notes if e else '' }}" placeholder="Kundennummer, Kündigungsweg …"></label>
+      <label class="grow">Link <input name="link" value="{{ e.link if e else '' }}" placeholder="https://…"></label>
+    </div>
+    <div class="row"><button class="btn primary">Speichern</button>{% if e %}<a class="btn ghost" href="?tab=fristen">Abbrechen</a>{% endif %}</div>
+  </form>
+  <p class="small muted">Tipp für Kündigungsfristen: als Datum den letzten Kündigungstag eintragen, Wiederholung „jährlich“.
+     Du bekommst die Nachricht {{ 30 }} Tage vorher (einstellbar), am Vortag und am Tag selbst.</p>
+</section>
+
+<section class="card">
+  <h2>Alle Fristen</h2>
+  <table class="table rows-m">
+    <thead><tr><th>Nächster Termin</th><th>Was</th><th>Wiederholung</th><th></th></tr></thead>
+    <tbody>
+    {% for it in auto %}
+      <tr class="muted"><td class="inl">{{ it.date }}</td><td class="first-m">{{ it.title }} <span class="tag muted-tag">automatisch</span><div class="small">{{ it.notes }}</div></td><td class="hide-m">–</td><td class="hide-m"></td></tr>
+    {% endfor %}
+    {% for it in deadlines %}
+      <tr>
+        <td class="nowrap inl">{{ it._next.strftime('%d.%m.%Y') if it._next else '–' }}<br class="hide-m"> <span class="small">{{ when((it._next - today).days) if it._next else '' }}</span></td>
+        <td class="first-m">{{ cats.get(it.category, '📌').split(' ')[0] }} <strong>{{ it.title }}</strong>
+          {% if it.notes %}<div class="small muted">{{ it.notes }}</div>{% endif %}
+          {% if it.link %}<a class="small" href="{{ it.link }}" target="_blank" rel="noopener">Link ↗</a>{% endif %}</td>
+        <td class="small inl">{{ repeats.get(it.repeat or '', '') }}</td>
+        <td class="right nowrap acts"><a class="btn ghost small" href="?tab=fristen&edit={{ it.id }}">Bearbeiten</a>
+          <form method="post" action="{{ url_for('.delete') }}" class="inline" data-confirm="„{{ it.title }}“ löschen?">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="id" value="{{ it.id }}">
+            <button class="btn ghost small danger" title="Löschen" aria-label="Löschen">{{ ico('x') }}</button></form></td>
+      </tr>
+    {% else %}
+      {% if not auto %}<tr><td colspan="4" class="muted">Noch keine Fristen eingetragen.</td></tr>{% endif %}
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+{% else %}
+{% set e = edit if edit and edit.name is defined else none %}
+<section class="card">
+  <h2>{{ 'Geburtstag bearbeiten' if e else 'Neuer Geburtstag' }}</h2>
+  <form method="post" action="{{ url_for('.save_birthday') }}" class="stack wide-stack">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="id" value="{{ e.id if e else '' }}">
+    <div class="row">
+      <label class="grow">Name <input name="name" value="{{ e.name if e else '' }}" required></label>
+      <label>Geburtstag <input type="date" name="date" required
+             value="{{ '%04d-%02d-%02d' | format(e.year or 2000, e.month, e.day) if e else '' }}"></label>
+      <label>Erinnern (Tage vorher) <input name="remind_days" value="{{ e.remind_days if e else 7 }}" size="4"></label>
+    </div>
+    <div class="row">
+      <label class="check"><input type="checkbox" name="year_known" value="1" {{ 'checked' if not e or e.year }}> Geburtsjahr stimmt (für das Alter)</label>
+      <label class="check"><input type="checkbox" name="family" value="1" {{ 'checked' if not e or e.family }}> auf der Familien-Seite zeigen</label>
+    </div>
+    <label>Geschenkideen <input name="ideas" value="{{ e.ideas if e else '' }}" placeholder="Lego Technic, Gutschein Therme, …"></label>
+    <label>Link zur Wunschliste <input name="wishlist" value="{{ e.wishlist if e else '' }}" placeholder="{{ s.wishlist_url ~ '/…' if s.wishlist_url else 'https://…' }}"></label>
+    <div class="row"><button class="btn primary">Speichern</button>{% if e %}<a class="btn ghost" href="?tab=geburtstage">Abbrechen</a>{% endif %}</div>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Alle Geburtstage</h2>
+  <table class="table rows-m">
+    <thead><tr><th>Datum</th><th>Name</th><th>Geschenkideen</th><th></th></tr></thead>
+    <tbody>
+    {% for b in birthdays %}
+      <tr>
+        <td class="nowrap inl">{{ '%02d.%02d.' | format(b.day, b.month) }}<br class="hide-m"> <span class="small">{{ when(b._in) }}</span></td>
+        <td class="first-m"><strong>{{ b.name }}</strong>{% if b._age %} <span class="muted">wird {{ b._age }}</span>{% endif %}</td>
+        <td class="small inl" data-label="Ideen">{{ b.ideas or '–' }}
+          {% if b.wishlist or s.wishlist_url %}<br><a href="{{ b.wishlist or s.wishlist_url }}" target="_blank" rel="noopener">Wunschliste ↗</a>{% endif %}</td>
+        <td class="right nowrap acts"><a class="btn ghost small" href="?tab=geburtstage&edit={{ b.id }}">Bearbeiten</a>
+          <form method="post" action="{{ url_for('.delete') }}" class="inline" data-confirm="Geburtstag von {{ b.name }} löschen?">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="id" value="{{ b.id }}">
+            <input type="hidden" name="tab" value="geburtstage"><button class="btn ghost small danger" title="Löschen" aria-label="Löschen">{{ ico('x') }}</button></form></td>
+      </tr>
+    {% else %}
+      <tr><td colspan="4" class="muted">Noch keine Geburtstage eingetragen.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+<details class="card">
+  <summary><h2>Einstellungen</h2></summary>
+  <form method="post" action="{{ url_for('.save_settings') }}" class="stack">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="tab" value="{{ tab }}">
+    <label>Adresse deiner Wunschliste <input name="wishlist_url" value="{{ s.wishlist_url }}"></label>
+    <label>An Domain-Verlängerungen erinnern (Tage vorher) <input name="domain_remind_days" value="{{ s.domain_remind_days }}" size="4"></label>
+    <div><button class="btn">Speichern</button></div>
+  </form>
+</details>
+{% endblock %}

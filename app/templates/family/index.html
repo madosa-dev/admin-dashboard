@@ -1,0 +1,887 @@
+<!doctype html>
+<html lang="de" data-mode="{{ 'dark' if fam_mode == 'dark' else 'light' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Zuhause">
+  {% with mode = fam_mode, colors = fam_theme_colors, dim = sleep.enabled and sleep.look == 'dim' %}{% include "_mode.html" %}{% endwith %}
+  <title>Zuhause</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏡</text></svg>">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='family-icon.png') }}?v={{ version }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ version }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='family.css') }}?v={{ version }}">
+</head>
+<body class="family fam-home theme-{{ fam_theme }}">
+{% from "family/_icons.html" import icon %}
+{% from "family/_month.html" import month_grid %}
+{% import "family/_handover.html" as ho %}
+{% import "family/_event.html" as ev %}
+{% import "family/_day.html" as dy %}
+{% set wdl = ['Mo','Di','Mi','Do','Fr','Sa','So'] %}
+<header class="fam-head">
+  <div class="fam-now">
+    <time class="fam-clock" id="clock">{{ '%02d:%02d' | format(0, 0) }}</time>
+    <button type="button" class="fam-date" data-day-open aria-label="{{ weekday }}, {{ date_long }}. Tagesbild zeigen"><b class="wd-{{ today.weekday() }}">{{ weekday }}</b><span>{{ date_long }}</span></button>
+  </div>
+  {% if show.weather and weather %}
+  <div class="fam-weather" aria-label="Wetter heute">
+    {{ icon(weather.sym, 'big wx-' ~ weather.sym) }}
+    <span class="temp">{{ weather.temp }}°</span>
+    <div class="more"><b>{{ weather.text | capitalize }}</b>
+      <span>{{ weather.days[0].max }}° / {{ weather.days[0].min }}°{% if weather.days[0].rain %} · {{ icon('drop') }} {{ weather.days[0].rain }} %{% endif %}</span></div>
+  </div>
+  {% endif %}
+  {% if wear and wear.things %}
+  <div class="fam-wear">
+    <button type="button" class="wear-btn" id="wear-btn" aria-expanded="false" aria-controls="wear-why" aria-label="Anziehen {{ wear.day | lower }}: {{ wear.things | map(attribute='text') | join(', ') }}">
+      <span class="wear-day">{{ wear.day }}</span>
+      {% for it in wear.things %}<span class="wear-chip wear-{{ it.icon }}">{{ icon(it.icon) }}{{ it.text }}</span>{% endfor %}
+    </button>
+    <p class="wear-why" id="wear-why" hidden>{{ wear.why }}</p>
+  </div>
+  {% endif %}
+  <nav class="fam-actions" aria-label="Seiten">
+    {% if frame_ok %}<button type="button" class="ibtn" id="frame-open" aria-label="Fotorahmen starten">{{ icon('image') }}</button>{% endif %}
+    <a class="ibtn" href="{{ url_for('family.month') }}" aria-label="Kalender">{{ icon('calendar') }}</a>
+    {% if tool_on('buecher') %}<a class="ibtn" href="{{ url_for('buecher.index') }}" aria-label="Bücher: Was ist ein Buch wert?">{{ icon('book') }}</a>{% endif %}
+    {% if tool_on('tonies') %}<a class="ibtn" href="{{ url_for('tonies.index') }}" aria-label="Tonies: Welche Figuren haben wir schon?">{{ icon('tonie') }}</a>{% endif %}
+    <button type="button" class="ibtn le-open" id="le-open" aria-label="Aufbau bearbeiten">{{ icon('layout') }}</button>
+    {% if is_admin() %}
+    <a class="ibtn" href="{{ url_for('family.settings') }}" aria-label="Familien-Seite einrichten">{{ icon('sliders') }}</a>
+    <a class="ibtn" href="{{ url_for('home') }}" aria-label="Admin-Dashboard">{{ icon('grid') }}</a>
+    {% endif %}
+    <form method="post" action="{{ url_for('auth.logout') }}" data-confirm="Dieses Gerät abmelden?">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="ibtn" aria-label="Abmelden">{{ icon('power') }}</button></form>
+  </nav>
+</header>
+
+{% with messages = get_flashed_messages(with_categories=true) %}{% if messages %}<div class="fam-flash">{% for cat, msg in messages %}<div class="flash {{ cat }}">{{ msg }}</div>{% endfor %}</div>{% endif %}{% endwith %}
+
+{# Kacheln auf dem Raster: Platz und Größe kommen aus dem gespeicherten Aufbau (layout.py) #}
+{% macro at(key) %}data-tile="{{ key }}" style="--x: {{ L[key].x + 1 }}; --y: {{ L[key].y + 1 }}; --w: {{ L[key].w }}; --h: {{ L[key].h }}"{% endmacro %}
+<div class="le-bar" id="le-bar" role="toolbar" aria-label="Aufbau bearbeiten">
+  <b>Aufbau bearbeiten</b>
+  <span class="le-hint" id="le-hint" role="status"></span>
+  <div class="le-add" id="le-add" aria-label="Kachel hinzufügen"></div>
+  <button type="button" class="draw-btn" id="le-reset">Zurücksetzen</button>
+  <button type="button" class="draw-btn" id="le-cancel">Abbrechen</button>
+  <button type="button" class="draw-btn primary" id="le-save">{{ icon('check') }}Fertig</button>
+</div>
+<main class="fam-grid" id="grid" style="--cols: {{ grid.cols }}; --rows: {{ grid.rows }}">
+{% if show.month %}
+<section class="tile fam-month" aria-label="Monatskalender" {{ at('month') }}>
+  <div class="month-head">
+    <a class="ibtn" href="{{ url_for('.month', m=md.prev_m) }}" aria-label="Voriger Monat">{{ icon('left') }}</a>
+    <h2><a href="{{ url_for('.month') }}">{{ md.title }}</a></h2>
+    <a class="ibtn" href="{{ url_for('.month', m=md.next_m) }}" aria-label="Nächster Monat">{{ icon('right') }}</a>
+    <ul class="cal-legend">
+      {% for c in md.children %}<li><i class="lg" style="background: {{ (md.plan | selectattr('who', 'equalto', c) | first).color }}"></i>{{ c }}</li>{% endfor %}
+      <li><i class="lg kita"></i>Kita zu</li><li><i class="lg public"></i>Feiertag</li><li><i class="lg school"></i>Ferien</li>
+    </ul>
+  </div>
+  {{ month_grid(md.weeks, md.weekdays, md.weeks_n, md.title, link=url_for('.month')) }}
+</section>
+{% endif %}
+
+{% if show.day %}
+{% set c = day.days[day.auto] %}
+<section class="tile day wd-{{ c.wd }}" id="day" {{ at('day') }} data-day-open aria-label="Tagesbild {{ c.label | lower }}, antippen zeigt es groß">
+  <div class="tile-head">{{ icon('smile') }}<h2>{{ c.label }}</h2><span class="day-wd">{{ c.weekday }}</span></div>
+  <div class="day-body">{{ dy.body(c) }}</div>
+</section>
+{% endif %}
+
+{% if show.calendar %}
+<section class="tile" id="agenda" {{ at('calendar') }}>
+    <div class="tile-head">{{ icon('calendar') }}<h2>Termine</h2>
+      {% if event_cal %}<button type="button" class="ibtn" data-ev-open aria-label="Termin anlegen">{{ icon('plus') }}</button>{% endif %}</div>
+    {% for k in kita_soon %}
+    <a class="kita-soon" href="{{ url_for('.month', m=k['from'].strftime('%Y-%m'), d=k['from'].isoformat()) }}">
+      <b>Kita zu</b> {% if k.in_days == 0 %}heute{% elif k.in_days == 1 %}morgen{% else %}{{ wdl[k['from'].weekday()] }} {{ k['from'].strftime('%d.%m.') }}{% endif %}{% if k.to != k['from'] %}–{{ wdl[k.to.weekday()] }} {{ k.to.strftime('%d.%m.') }}{% endif %}
+      <span>{{ k.label }}</span></a>
+    {% endfor %}
+    {% for g in groups %}
+      <div class="agenda-day wd-{{ g.date.weekday() }}">{{ g.label }}</div>
+      {% if g.kita %}
+      <div class="agenda-row kita-row"><span class="agenda-time">Kita</span>
+        <span class="agenda-what">{% for a in g.kita %}<span class="kid" style="--kid: {{ a.color }}">{{ a.who }}{% if a.pick %} <small>bis {{ a.pick }}</small>{% endif %}</span>{% endfor %}</span></div>
+      {% if g.handover %}{{ ho.row(g.date, g.handover) }}{% endif %}
+      {% endif %}
+      {% for e in g.events %}
+      <button type="button" class="agenda-row" aria-expanded="false">
+        <span class="agenda-time">{{ e.time or ('bis ' ~ e.end if e.end else 'ganzt.') }}</span>
+        <span class="agenda-what"><i style="background: {{ e.color or 'var(--muted)' }}"></i><b>{{ e.title }}</b></span>
+        <span class="agenda-more">
+          <span>{{ icon('clock') }}{% if e.time %}{{ e.time }}{% if e.end %}–{{ e.end }}{% endif %} Uhr{% elif e.end %}bis {{ e.end }} Uhr{% else %}ganztägig{% endif %}</span>
+          {% if e.where %}<span>{{ icon('place') }}{{ e.where }}</span>{% endif %}
+          {% if e.cal %}<span>{{ icon('calendar') }}{{ e.cal }}</span>{% endif %}
+        </span>
+      </button>
+      {% if e.uid %}<div class="agenda-act"><button type="button" class="text-btn ev-del" data-cal="{{ e.cal_i }}" data-uid="{{ e.uid }}" data-title="{{ e.title }}">Termin löschen</button></div>{% endif %}
+      {% else %}{% if not g.kita %}<p class="empty">Nichts geplant</p>{% endif %}{% endfor %}
+    {% endfor %}
+    {% for e in cal_errors %}<p class="error-text small">{{ e }}</p>{% endfor %}
+  </section>
+{% endif %}
+
+{% if show.home %}
+<section class="tile" id="zuhause" data-url="{{ url_for('.home_action') }}" {{ at('home') }}>
+    <div class="tile-head">{{ icon('home') }}<h2>Zuhause</h2></div>
+    <div class="ha-body">
+      <div class="ha-values"></div>
+      <p class="ha-open" hidden></p>
+      <div class="ha-controls"></div>
+      <p class="empty" hidden></p>
+    </div>
+  </section>
+{% endif %}
+
+{% if show.waste %}
+<section class="tile" id="waste" {{ at('waste') }}>
+    <div class="tile-head">{{ icon('bin') }}<h2>Müllabfuhr</h2></div>
+    {% for p in pickups %}
+      <div class="waste tone-{{ p.tone }} {{ 'tomorrow' if p.in_days == 1 else ('today' if p.in_days == 0 else '') }}">
+        <span class="waste-ic">{{ icon('bin') }}</span>
+        <div><b>{{ p.title }}</b><span class="when">{% if p.in_days == 0 %}heute{% elif p.in_days == 1 %}morgen · heute rausstellen{% else %}{{ wdl[p.day.weekday()] }}, {{ p.day.strftime('%d.%m.') }} · in {{ p.in_days }} Tagen{% endif %}</span></div>
+      </div>
+    {% else %}<p class="empty">{{ waste_err or 'Keine Abholung in den nächsten 3 Wochen.' }}</p>{% endfor %}
+  </section>
+{% endif %}
+
+{% if show.birthdays %}
+<section class="tile" id="birthdays" {{ at('birthdays') }}>
+  <div class="tile-head">{{ icon('cake') }}<h2>Geburtstage</h2></div>
+  {% for b in birthdays[:8] %}
+    <div class="bday{{ ' today' if b.in_days == 0 }}"><b>{{ b.item.name }}</b>{% if b.age %}<span class="age">{{ 'werden' if b.age is string else 'wird' }} {{ b.age }}</span>{% endif %}
+      <span class="when">{{ 'heute' if b.in_days == 0 else ('morgen' if b.in_days == 1 else b.date.strftime('%d.%m.')) }}</span></div>
+  {% else %}<p class="empty">Keine in den nächsten 30 Tagen.</p>{% endfor %}
+</section>
+{% endif %}
+
+{% if show.draw %}
+{% set latest = s.drawings[0] if s.drawings else None %}
+<section class="tile note" id="draw" {{ at('draw') }} aria-label="Pinnwand">
+    {# Die Kachel ist der Zettel selbst: nur das Bild, die Knöpfe liegen darauf. Antippen = weitermalen. #}
+    <figure class="draw-latest" id="d-latest" data-id="{{ latest.id if latest }}" {{ 'hidden' if not latest }}>
+      <img src="{{ url_for('.drawing', did=latest.id) if latest }}" alt="Neueste Notiz, antippen zum Weitermalen">
+      <figcaption id="d-latest-cap">{{ latest.ts | ago if latest }}</figcaption>
+      <button type="button" class="del" aria-label="Notiz löschen">{{ icon('x') }}</button>
+    </figure>
+    <button type="button" class="draw-open" id="d-open" {{ 'hidden' if latest }}>{{ icon('pencil') }}<span><b>Notiz hinterlassen</b><small>Mit Finger oder Stift</small></span></button>
+    <button type="button" class="draft-btn" id="d-draft" hidden>Entwurf</button>
+    <button type="button" class="note-new" id="d-new" aria-label="Neue Notiz">{{ icon('pencil') }}</button>
+  </section>
+{% endif %}
+
+{% if show.shopping %}
+<section class="tile" id="shopping" data-list="shopping" data-url="{{ url_for('.shopping') }}" data-empty="Alles da." {{ at('shopping') }}>
+    <div class="tile-head">{{ icon('cart') }}<h2>Einkaufsliste</h2></div>
+    <form class="add-row"><input name="text" placeholder="Milch, Brot …" autocomplete="off" enterkeyhint="done" aria-label="Neuer Einkauf" maxlength="200">
+      <button class="ibtn solid" aria-label="Hinzufügen">{{ icon('plus') }}</button></form>
+    <ul class="checklist"></ul>
+    <p class="empty" hidden>Alles da.</p>
+    <div class="list-foot" hidden><button type="button" class="text-btn">Erledigte entfernen</button></div>
+  </section>
+{% endif %}
+
+{% if show.tasks %}
+<section class="tile" id="tasks" data-list="tasks" data-url="{{ url_for('.tasks') }}" {{ at('tasks') }}>
+    <div class="tile-head">{{ icon('tasks') }}<h2>Aufgaben</h2></div>
+    <form class="add-row"><input name="text" placeholder="Neue Aufgabe" autocomplete="off" enterkeyhint="done" aria-label="Neue Aufgabe" maxlength="100">
+      {% if members %}<select name="who" aria-label="Für wen"><option value="">Für alle</option>{% for m in members %}<option>{{ m }}</option>{% endfor %}</select>{% endif %}
+      <button class="ibtn solid" aria-label="Hinzufügen">{{ icon('plus') }}</button></form>
+    <ul class="checklist"></ul>
+    <p class="empty" hidden>Nichts zu tun.</p>
+    <div class="list-foot" hidden><button type="button" class="text-btn">Erledigte entfernen</button></div>
+  </section>
+{% endif %}
+
+{% if show.wow %}
+<section class="tile wow" id="wow" {{ at('wow') }}>
+  <details>
+    <summary><span class="wow-title">{% if wow %}<img src="{{ wow.icon }}" alt="">{% endif %}WoW Forever</span>
+      <span class="wow-chips">{% for r in wow['items'] if wow %}<span class="wow-icon {{ 'up' if r.up else 'down' }}"><img src="{{ r.icon }}" alt="{{ r.name }}: {{ 'online' if r.up else r.status }}" loading="lazy"><i></i></span>{% endfor %}</span>
+    </summary>
+    {% if wow %}
+    <ul class="wow-list">
+      {% for r in wow['items'] %}
+      <li><span class="wow-icon {{ 'up' if r.up else 'down' }}"><img src="{{ r.icon }}" alt="" loading="lazy"><i></i></span>
+        <b>{{ r.name }}{% if r.population %}<small>Auslastung: {{ r.population }}</small>{% endif %}</b>
+        <span class="state {{ 'up' if r.up else 'down' }}">{{ 'Online' if r.up else r.status }}</span></li>
+      {% endfor %}
+    </ul>
+    <p class="wow-at">Region {{ wow.region }} · Stand {{ wow.at }} Uhr</p>
+    {% endif %}
+    {% if wow_err %}<p class="error-text small">{{ wow_err }}</p>{% endif %}
+  </details>
+</section>
+{% endif %}
+
+{% if show.photos %}
+<section class="tile memory" {{ at('photos') }}>
+  {% if photos %}
+  <img id="mem-img" src="{{ url_for('.photo', asset_id=photos[0].id) }}" alt="Foto" onerror="this.hidden=true">
+  <div class="mem-caption" id="mem-cap">{{ photos[0].label }}</div>
+  {% else %}<p class="empty">Heute kein Foto.</p>{% endif %}
+</section>
+{% endif %}
+
+{% if not L %}
+<section class="tile fam-none"><p class="empty">Hier ist noch nichts eingeschaltet.{% if is_admin() %} <a href="{{ url_for('family.settings') }}">Bereiche auswählen</a>{% endif %}</p></section>
+{% endif %}
+</main>
+
+{% if show.draw %}
+<div class="draw-view" id="draw-view" hidden>
+  <div class="draw-bar" role="toolbar" aria-label="Malwerkzeuge">
+    <button type="button" class="draw-btn primary" id="d-close">{{ icon('check') }}Fertig</button>
+    <div class="draw-group draw-colors">
+      {% for c in ['#1f2328', '#e5484d', '#f76b15', '#ffc53d', '#30a46c', '#0090ff', '#8e4ec6', '#d6409f', '#8d6e63', '#ffffff'] %}
+      <button type="button" class="swatch{{ ' on' if loop.first }}" data-color="{{ c }}" style="background: {{ c }}" aria-label="Farbe {{ loop.index }}"></button>
+      {% endfor %}
+    </div>
+    <div class="draw-group draw-sizes">
+      {% for w in [3, 8, 18, 36] %}<button type="button" class="size{{ ' on' if w == 8 }}" data-size="{{ w }}" aria-label="Stiftgröße {{ loop.index }}"><i style="width: {{ [w, 26] | min }}px; height: {{ [w, 26] | min }}px"></i></button>{% endfor %}
+    </div>
+    <div class="draw-actions">
+      <button type="button" class="draw-btn" id="d-eraser" aria-pressed="false">{{ icon('eraser') }}Radierer</button>
+      <button type="button" class="draw-btn" id="d-undo">{{ icon('undo') }}Zurück</button>
+      <button type="button" class="draw-btn" id="d-clear">{{ icon('page') }}Leeren</button>
+    </div>
+    <p class="draw-status" id="d-hint" role="status"></p>
+    {# frühere Notizen: nur für den Admin sichtbar, antippen lädt sie zum Weitermalen #}
+    <div class="draw-gallery" id="d-gallery" aria-label="Frühere Notizen" {{ 'hidden' if not is_admin() }}>
+      {% for d in (s.drawings[1:] if is_admin() else []) %}
+      <figure data-id="{{ d.id }}"><img src="{{ url_for('.drawing', did=d.id) }}" alt="Älteres Bild" loading="lazy"><button type="button" class="del" aria-label="Bild löschen">{{ icon('x') }}</button></figure>
+      {% endfor %}
+    </div>
+  </div>
+  <canvas id="draw-canvas" class="draw-canvas"></canvas>
+</div>
+{% endif %}
+
+{% if frame_ok %}
+<div class="frame" id="frame" aria-label="Fotorahmen. Antippen führt zurück zur Startseite.">
+  <div class="frame-slide"></div><div class="frame-slide"></div>
+  <time class="frame-clock" id="frame-clock"></time>
+</div>
+{% endif %}
+{% if sleep.enabled %}<div class="sleep-veil" id="sleep-veil" aria-hidden="true"></div>{% endif %}
+{% if sleep.debug %}
+<aside class="dbg" id="dbg" aria-label="Prüfanzeige Ruhemodus">
+  {% if sleep.enabled %}
+  <div><span>Zustand</span><b data-k="state">–</b></div>
+  <div><span>Ruhe in</span><b data-k="left">–</b></div>
+  <div><span>Kamera</span><b data-k="cam">–</b></div>
+  <div><span>Bewegung</span><i class="dbg-dot"></i><span class="dbg-bar"><i></i></span></div>
+  <div><span></span><b data-k="level">–</b></div>
+  <div><span>Geweckt durch</span><b data-k="woke">–</b></div>
+  <div><span>Wachhalten</span><b data-k="lock">–</b></div>
+  {% else %}
+  <div><b>Ruhemodus ist aus.</b></div>
+  {% endif %}
+</aside>
+{% endif %}
+<p class="fam-toast" id="toast" role="status" hidden></p>
+{{ dy.view(day) }}
+{{ ev.sheet(event_cal) }}
+{{ ev.script() }}
+{{ dy.script(day.auto) }}
+{{ ho.script(people) }}
+<script>
+  const CSRF = "{{ csrf_token() }}";
+  const post = (url, data) => fetch(url, {method: "POST", body: new URLSearchParams(data || {}),
+    headers: {"X-CSRF-Token": CSRF, "Accept": "application/json"}}).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
+  document.addEventListener("submit", e => { const m = e.target.dataset.confirm; if (m && !confirm(m)) e.preventDefault(); });
+  // Neu laden nur, wenn der Server antwortet – sonst bliebe am Wand-Tablet die Fehlerseite des Browsers stehen
+  const safeReload = async () => {
+    try { const r = await fetch(location.pathname, {cache: "no-store"}); if (r.ok) return location.reload(); } catch (e) {}
+    setTimeout(safeReload, 30000);
+  };
+  // Nach Ruhemodus oder Fotorahmen: frische Daten holen, wenn die Seite alt ist (währenddessen wird nicht neu geladen)
+  const loadedAt = Date.now(); let refreshing = false;
+  const refreshIfOld = () => {
+    if (refreshing || window.drawDirty || (Date.now() - loadedAt < 600000 && !window.staleData)) return;
+    refreshing = true; setTimeout(safeReload, 300);
+  };
+  const CAL_VERSION = {{ cal_version | tojson }};
+  const softReload = () => {   // neu laden, aber niemanden beim Tippen, Malen oder Umbauen stören
+    const typing = document.activeElement && ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName);
+    const busy = ["drawing-open", "layout-edit", "event-open", "day-open"].some(c => document.body.classList.contains(c));
+    if (refreshing || typing || busy || window.drawDirty || window.familyAsleep || window.frameOn || Date.now() - lastTouch < 20000) return;
+    refreshing = true; safeReload();
+  };
+  // Bildschirm wach halten, solange es jemand braucht (Startseite im Ruhemodus-Betrieb, Fotorahmen, Kamera)
+  const awake = (() => {
+    const want = new Set(); let lock = null, busy = false;
+    const sync = async () => {
+      if (!("wakeLock" in navigator) || busy) return;
+      busy = true;
+      try {
+        if (want.size && !lock && document.visibilityState === "visible") { lock = await navigator.wakeLock.request("screen"); lock.addEventListener("release", () => (lock = null)); }
+        if (!want.size && lock) { await lock.release(); lock = null; }
+      } catch (e) {}
+      busy = false;
+    };
+    document.addEventListener("visibilitychange", sync);
+    const set = (who, on) => { const had = want.has(who); on ? want.add(who) : want.delete(who); if (had !== on || (on && !lock)) sync(); };
+    set.state = () => !("wakeLock" in navigator) ? "nicht verfügbar (nur über HTTPS)" : lock ? "an" : want.size ? "angefragt" : "aus";
+    return set;
+  })();
+  const toast = text => { const el = document.getElementById("toast"); el.textContent = text; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (el.hidden = true), 5000); };
+  {% if wear and wear.things %}
+  // Anzieh-Hinweis: Antippen zeigt, woraus er sich ergibt
+  (() => {
+    const btn = document.getElementById("wear-btn"), why = document.getElementById("wear-why");
+    const set = open => { why.hidden = !open; btn.setAttribute("aria-expanded", String(open)); };
+    btn.addEventListener("click", e => { e.stopPropagation(); set(why.hidden); });
+    document.addEventListener("click", () => set(false));
+  })();
+  {% endif %}
+
+  // Termine: Antippen klappt Uhrzeit, Ort und Kalender auf
+  document.querySelectorAll("button.agenda-row").forEach(b => b.addEventListener("click", () =>
+    b.setAttribute("aria-expanded", String(b.classList.toggle("open")))));
+
+  // Einkaufsliste und Aufgaben: ohne Neuladen, Stand kommt immer vom Server zurück
+  const lists = {}, INITIAL = {{ lists | tojson }}, CHECK = {{ icon('check') | tojson }};
+  document.querySelectorAll("[data-list]").forEach(sec => {
+    const ul = sec.querySelector(".checklist"), empty = sec.querySelector(".empty"), foot = sec.querySelector(".list-foot"), form = sec.querySelector("form");
+    let sig = null;
+    const render = items => {
+      const s = JSON.stringify(items); if (s === sig) return; sig = s;
+      ul.replaceChildren(...items.map(it => {
+        const li = document.createElement("li"), b = document.createElement("button"), box = document.createElement("span"), txt = document.createElement("span");
+        if (it.done) li.className = "done";
+        b.type = "button"; b.className = "check-btn"; b.dataset.id = it.id; b.setAttribute("aria-pressed", String(it.done));
+        box.className = "box"; box.innerHTML = CHECK; txt.className = "txt"; txt.textContent = it.text; b.append(box, txt);
+        if (it.who) { const w = document.createElement("span"); w.className = "who"; w.textContent = it.who; b.append(w); }
+        li.append(b); return li;
+      }));
+      empty.hidden = items.length > 0; foot.hidden = !items.some(i => i.done);
+    };
+    // Antwort immer neu zeichnen (sig = null): die Seite zeigt danach sicher den Stand des Servers
+    const act = data => { sig = null; return post(sec.dataset.url, data).then(render).catch(() => safeReload()); };
+    ul.addEventListener("click", e => { const b = e.target.closest(".check-btn"); if (!b) return;
+      const done = b.closest("li").classList.toggle("done"); act({act: "toggle", id: b.dataset.id, done: done ? "1" : "0"}); });
+    form.addEventListener("submit", e => { e.preventDefault(); const text = form.elements.text.value.trim(); if (!text) return;
+      const who = form.elements.who ? form.elements.who.value : ""; form.elements.text.value = ""; act({act: "add", text, who}); });
+    foot.querySelector("button").addEventListener("click", () => act({act: "clear"}));
+    lists[sec.dataset.list] = render; render(INITIAL[sec.dataset.list] || []);
+  });
+  // Alle 15 s: Listen und Pinnwand von anderen Geräten übernehmen
+  const liveHooks = [];
+  let liveBusy = false;
+  setInterval(async () => {
+    // läuft die letzte Abfrage noch (Server wartet auf Kalender oder Home Assistant), keine weitere dazustapeln
+    if (liveBusy || document.visibilityState !== "visible" || window.familyAsleep || window.frameOn) return;
+    liveBusy = true;
+    const ac = new AbortController(), giveUp = setTimeout(() => ac.abort(), 40000);
+    try {
+      const r = await fetch("{{ url_for('.live') }}", {cache: "no-store", signal: ac.signal}); if (!r.ok) return;
+      const d = await r.json();
+      for (const k in lists) if (d[k]) lists[k](d[k]);
+      if (d.handover) window.applyHandover(d.handover);
+      liveHooks.forEach(fn => fn(d));
+      // Kalender hat sich geändert (z. B. Termin am Handy angelegt): neu laden, sobald gerade niemand tippt oder malt
+      if (d.cal && d.cal !== CAL_VERSION) window.staleData = true;
+      if (window.staleData) softReload();
+    } catch (e) {} finally { clearTimeout(giveUp); liveBusy = false; }
+  }, 15000);
+
+  {% if show.home %}
+  // Zuhause (Home Assistant): Werte, offene Fenster, Schalter. Stand kommt vom Server, auch nach jedem Schalten.
+  (() => {
+    const sec = document.getElementById("zuhause"), vals = sec.querySelector(".ha-values"), open = sec.querySelector(".ha-open"),
+          ctr = sec.querySelector(".ha-controls"), err = sec.querySelector(".empty");
+    const IC = {bulb: {{ icon('bulb') | tojson }}, power: {{ icon('power') | tojson }}, play: {{ icon('play') | tojson }}, window: {{ icon('window') | tojson }}};
+    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+    let sig = null, shown = null, hold = 0;
+    const render = d => {
+      if (!d || !d.values) return;
+      const s = JSON.stringify(d); if (s === sig) return; sig = s; shown = d;
+      err.hidden = !d.error; err.textContent = d.error ? "Home Assistant antwortet nicht." : "";
+      vals.replaceChildren(...d.values.map(v => {
+        const c = el("div", "ha-val" + (v.dim ? " dim" : "")); c.append(el("span", "", v.label), el("b", "", v.text));
+        if (v.sub) c.append(el("small", "", v.sub)); return c; }));
+      open.hidden = !d.openings;
+      if (d.openings) {
+        const o = d.openings.open; open.className = "ha-open" + (o.length ? " warn" : ""); open.innerHTML = IC.window;
+        open.append(el("span", "", o.length ? "Offen: " + o.join(", ") : (d.openings.count === 1 ? "Geschlossen" : "Alles zu")));
+      }
+      ctr.replaceChildren(...d.controls.map(c => {
+        const b = el("button", "ha-btn" + (c.on ? " on" : "")); b.type = "button"; b.dataset.id = c.id; b.dataset.kind = c.kind; b.disabled = c.dim;
+        if (c.kind === "toggle") b.setAttribute("aria-pressed", String(!!c.on));
+        b.innerHTML = IC[c.icon] || IC.play; b.append(el("span", "", c.label)); return b; }));
+    };
+    ctr.addEventListener("click", e => {
+      const b = e.target.closest(".ha-btn"); if (!b || b.classList.contains("busy")) return;
+      const data = {id: b.dataset.id}, id = b.dataset.id, press = b.dataset.kind === "press";
+      if (!press) { const on = !b.classList.contains("on"); b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); data.on = on ? "1" : "0"; }
+      b.classList.add("busy"); sig = null; hold = Date.now() + 4000;
+      post(sec.dataset.url, data).then(d => {
+        render(d);
+        const nb = [...ctr.children].find(x => x.dataset.id === id);
+        if (press && nb) { nb.classList.add("done"); setTimeout(() => nb.classList.remove("done"), 1200); }
+      }).catch(() => { sig = null; render(shown); toast("Schalten hat nicht geklappt. Home Assistant antwortet nicht."); });
+    });
+    liveHooks.push(d => { if (d.ha && Date.now() > hold) render(d.ha); });
+    render({{ ha | tojson }});
+  })();
+  {% endif %}
+
+  const clock = document.getElementById("clock"), frameClock = document.getElementById("frame-clock");
+  const tick = () => { const d = new Date(); clock.textContent = d.toLocaleTimeString("de-DE", {hour: "2-digit", minute: "2-digit"});
+    if (frameClock) frameClock.textContent = clock.textContent; };
+  tick(); setInterval(tick, 10000);
+
+  // Seite alle 10 Min neu laden – aber nicht mitten im Malen oder Tippen
+  let lastTouch = 0;
+  ["pointerdown", "keydown"].forEach(ev => document.addEventListener(ev, () => (lastTouch = Date.now()), true));
+  setInterval(() => {
+    const typing = document.activeElement && ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName);
+    const editing = ["layout-edit", "event-open", "day-open"].some(c => document.body.classList.contains(c));
+    if (Date.now() - lastTouch > 120000 && !typing && !editing && !window.drawDirty && !window.familyAsleep && !window.frameOn) safeReload();
+  }, 600000);
+  {% if frame_ok %}
+  // Fotorahmen: Fotos aus Immich im Vollbild, Hochformat-Bilder zu zweit nebeneinander. Antippen führt zurück.
+  window.photoFrame = (() => {
+    const el = document.getElementById("frame"), slides = [...el.querySelectorAll(".frame-slide")];
+    const SRC = "{{ url_for('.photo', asset_id='X') }}";
+    let list = [], pos = 0, cur = 0, timer = 0, seconds = 20, on = false, manual = false, auto = false, failedAt = 0, spare = null, errors = 0, run = 0;
+    const fetchList = async () => {
+      const r = await fetch("{{ url_for('.frame_json') }}", {cache: "no-store"}); if (!r.ok) throw new Error(r.status);
+      const d = await r.json(); if (!d.photos.length) throw new Error("leer");
+      seconds = d.seconds; pos = 0;
+      list = d.photos.map(p => [Math.random(), p]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
+    };
+    const take = async () => {   // nächstes Foto fertig geladen; kaputte werden übersprungen
+      for (;;) {
+        if (pos >= list.length) await fetchList();
+        const p = list[pos++], img = new Image(); img.src = SRC.replace("X", p.id);
+        try { await img.decode(); errors = 0; return {p, src: img.src, w: img.naturalWidth, h: img.naturalHeight}; }
+        catch (e) { if (++errors > 6) throw e; }
+      }
+    };
+    const cell = (ph, n) => {
+      const c = document.createElement("div"), back = new Image(), front = new Image();
+      c.className = "frame-cell"; back.className = "back"; front.className = "front"; back.alt = front.alt = ""; back.src = front.src = ph.src;
+      if (Math.abs((ph.w / ph.h) / (innerWidth / n / innerHeight) - 1) < 0.14) front.classList.add("fill");   // passt fast: randlos
+      c.append(back, front);
+      if (ph.p.label) { const cap = document.createElement("span"); cap.className = "frame-cap"; cap.textContent = ph.p.label; c.append(cap); }
+      return c;
+    };
+    const step = async id => {
+      try {
+        const a = spare || await take(); spare = null;
+        const group = [a];
+        if (a.h > a.w * 1.1 && innerWidth > innerHeight * 1.2) {      // Hochformat auf breitem Bildschirm: zwei nebeneinander
+          const b = await take();
+          if (b.h > b.w * 1.1 && b.p.id !== a.p.id) group.push(b); else spare = b;
+        }
+        if (id !== run) return;                                       // inzwischen beendet
+        const next = slides[cur ^= 1];
+        next.replaceChildren(...group.map(g => cell(g, group.length)));
+        slides.forEach(s => s.classList.toggle("show", s === next));
+        timer = setTimeout(() => step(id), seconds * 1000);
+      } catch (e) { if (id === run) fail(); }
+    };
+    const fail = () => { const byHand = manual; failedAt = Date.now(); manual = auto = false; render(); if (byHand) toast("Keine Fotos gefunden. Quelle unter Familie → Einrichten prüfen."); };
+    const render = () => {
+      const want = manual || auto; if (want === on) return;
+      on = window.frameOn = want; el.classList.toggle("on", on); awake("frame", on); run++; clearTimeout(timer);
+      if (on) { tick(); step(run); return; }
+      setTimeout(() => { if (!on) slides.forEach(s => { s.classList.remove("show"); s.replaceChildren(); }); }, 900);
+      refreshIfOld();
+    };
+    const dismiss = () => { manual = auto = false; render(); };
+    // der Tipp, der den Rahmen schließt, löst darunter nichts aus
+    document.addEventListener("pointerdown", e => { if (!on) return; e.preventDefault(); e.stopPropagation(); dismiss(); }, true);
+    document.addEventListener("keydown", () => on && dismiss(), true);
+    document.getElementById("frame-open").addEventListener("click", () => { manual = true; render(); });
+    return {dismiss, usable: () => Date.now() - failedAt > 300000, get manual() { return manual; },
+            setAuto(v) { if (v) manual = false; if (v !== auto) { auto = v; render(); } }};
+  })();
+  {% endif %}
+  {% if sleep.enabled %}
+  // Ruhemodus: nach Inaktivität schwarz, ausgegraut oder Fotorahmen; in der Nachtruhe immer schwarz.
+  // Wach durch Antippen oder Bewegung vor der Kamera.
+  (() => {
+    const SL = {{ sleep | tojson }}, veil = document.getElementById("sleep-veil"), KEY = "family-last-activity", DIM = "family-dim";
+    const timeout = SL.minutes * 60000, frame = window.photoFrame, root = document.documentElement;
+    let last = Date.now(), asleep = false, black = false, dim = root.classList.contains("dim"), camOn = false, dimTimer = 0, swallow = 0;
+    // für die Prüfanzeige
+    const D = {level: 0, motionAt: 0, woke: "", wokeAt: 0,
+               cam: !SL.camera ? "aus (Einstellung)" : !window.isSecureContext ? "geht nur über HTTPS"
+                    : !navigator.mediaDevices?.getUserMedia ? "vom Browser nicht unterstützt" : "wird gestartet …"};
+    try { const v = +localStorage.getItem(KEY); if (v && v < last) last = v; } catch (e) {}   // nach Neuladen nicht kurz aufblitzen
+    const mins = t => { const [h, m] = (t || "").split(":").map(Number); return h * 60 + m; };
+    const night = () => {
+      if (!SL.night_from || !SL.night_to) return false;
+      const d = new Date(), n = d.getHours() * 60 + d.getMinutes(), a = mins(SL.night_from), b = mins(SL.night_to);
+      return a <= b ? n >= a && n < b : n >= a || n < b;   // über Mitternacht
+    };
+    const busy = () => ["drawing-open", "layout-edit", "event-open"].some(c => document.body.classList.contains(c));
+    let tappedAt = 0;
+    const activity = (byTouch) => {
+      if (asleep) { D.woke = byTouch ? "Antippen" : "Bewegung"; D.wokeAt = Date.now(); }
+      last = Date.now(); if (byTouch) tappedAt = last;
+      try { localStorage.setItem(KEY, String(last)); } catch (e) {}
+      update();
+    };
+    // „Ausgegraut“: kurz über Schwarz blenden und darunter auf dunkel + grau schalten, damit das Bild nicht springt
+    const setDim = on => {
+      if (on === dim) return;
+      dim = on; clearTimeout(dimTimer);
+      try { on ? localStorage.setItem(DIM, "1") : localStorage.removeItem(DIM); } catch (e) {}
+      if (!on) { root.classList.remove("dim"); window.pageMode.force(null); veil.classList.remove("on", "quick"); return; }   // aufwachen: sofort
+      veil.classList.add("on", "quick");
+      dimTimer = setTimeout(() => {
+        root.classList.add("dim"); window.pageMode.force("dark"); veil.classList.remove("on");
+        dimTimer = setTimeout(() => veil.classList.remove("quick"), 700);
+      }, 550);
+    };
+    const update = () => {
+      // Nachtruhe: nur Antippen weckt (für eine Minute ohne Zeitlimit-Rest)
+      const idle = !busy() && (night() ? Date.now() - tappedAt > 60000 : Date.now() - last > timeout);
+      const byDay = idle && !night();
+      // tagsüber je nach Einstellung Fotos oder ausgegraut statt schwarz (Fotos auch, wenn von Hand gestartet); nachts immer schwarz
+      const photos = byDay && !!frame && frame.usable() && (SL.look === "photos" || frame.manual);
+      const grey = byDay && !photos && SL.look === "dim";
+      const dark = idle && !photos && !grey;
+      if (frame) photos ? frame.setAuto(true) : idle ? frame.dismiss() : frame.setAuto(false);
+      setDim(grey);
+      if (dark !== black) { black = dark; veil.classList.toggle("on", black); }
+      veil.classList.toggle("cover", grey);      // unsichtbar, fängt aber den Tipp ab, der nur wecken soll
+      if (idle !== asleep) {
+        asleep = idle;
+        if (!asleep) refreshIfOld();
+      }
+      window.familyAsleep = idle && !grey;       // schwarz/Fotos: nicht neu laden; ausgegraut bleibt die Seite aktuell
+      awake("sleep", !black || camOn);           // ohne Kamera darf das iPad im schwarzen Ruhemodus selbst sperren (echtes Aus)
+      showDebug();
+    };
+    ["pointerdown", "keydown"].forEach(ev => document.addEventListener(ev, e => {
+      if (asleep) { e.preventDefault(); e.stopPropagation(); swallow = Date.now() + 800; }   // erster Tipp weckt nur, löst nichts aus
+      activity(true);
+    }, true));
+    document.addEventListener("click", e => { if (Date.now() < swallow) { e.preventDefault(); e.stopPropagation(); } }, true);
+
+    // Prüfanzeige (Familie → Einrichten → Ruhemodus): Zeit bis zur Ruhe, Kamera, Bewegung
+    const dbg = document.getElementById("dbg"), put = (k, v) => { const el = dbg.querySelector(`[data-k="${k}"]`); if (el.textContent !== v) el.textContent = v; };
+    const clockOf = ms => { const s = Math.ceil(ms / 1000); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+    const showDebug = () => {
+      if (!dbg) return;
+      const n = night(), left = Math.max(0, n ? 60000 - (Date.now() - tappedAt) : timeout - (Date.now() - last));
+      put("state", (black ? "schwarz" : dim ? "ausgegraut" : window.frameOn ? "Fotorahmen" : "wach") + (n ? " · Nachtruhe" : ""));
+      put("left", asleep ? "–" : busy() ? "pausiert (Malen, Bearbeiten)" : clockOf(left) + " min");
+      put("cam", D.cam + (camOn && n ? " · weckt nachts nicht" : ""));
+      put("lock", awake.state());
+      put("woke", D.woke ? `${D.woke} vor ${Math.round((Date.now() - D.wokeAt) / 1000)} s` : "–");
+      put("level", (D.level * 100).toFixed(1).replace(".", ",") + " % · Schwelle " + (SL.threshold * 100).toFixed(1).replace(".", ",") + " %");
+      dbg.querySelector(".dbg-bar i").style.width = Math.min(100, D.level / SL.threshold * 50) + "%";     // Marke in der Mitte = Schwelle
+      dbg.querySelector(".dbg-dot").classList.toggle("on", Date.now() - D.motionAt < 1200);
+    };
+    setInterval(update, 1000); update();
+
+    if (!SL.camera || !window.isSecureContext || !navigator.mediaDevices?.getUserMedia) return;
+    // Bewegung: kleine Graustufenbilder vergleichen, nichts verlässt das Gerät
+    const video = Object.assign(document.createElement("video"), {muted: true, playsInline: true, autoplay: true});
+    video.setAttribute("playsinline", ""); video.style.cssText = "position:fixed;width:1px;height:1px;opacity:0;pointer-events:none";
+    document.body.appendChild(video);
+    const W = 64, H = 48, c = Object.assign(document.createElement("canvas"), {width: W, height: H});
+    const ctx = c.getContext("2d", {willReadFrequently: true});
+    let prev = null, hits = 0;
+    const sample = () => {
+      if (video.readyState < 2) return;
+      ctx.drawImage(video, 0, 0, W, H);
+      const px = ctx.getImageData(0, 0, W, H).data, cur = new Uint8Array(W * H);
+      let changed = 0;
+      for (let i = 0, j = 0; i < px.length; i += 4, j++) {
+        cur[j] = (px[i] * 3 + px[i + 1] * 6 + px[i + 2]) / 10;
+        if (prev && Math.abs(cur[j] - prev[j]) > 28) changed++;
+      }
+      prev = cur;
+      D.level = changed / cur.length;
+      const moved = D.level > SL.threshold;
+      if (moved) D.motionAt = Date.now();
+      hits = moved ? hits + 1 : 0;
+      if (hits >= 2 && !night()) { hits = 0; activity(false); }
+      showDebug();
+    };
+    navigator.mediaDevices.getUserMedia({video: {facingMode: "user", width: {ideal: 320}, height: {ideal: 240}, frameRate: {ideal: 10}}, audio: false})
+      .then(stream => { video.srcObject = stream; camOn = true; D.cam = "läuft"; setInterval(sample, 400); update(); })
+      // abgelehnt oder keine Kamera: Ruhemodus läuft nur mit Antippen
+      .catch(err => { D.cam = err && err.name === "NotAllowedError" ? "nicht erlaubt (am Gerät freigeben)" : "Fehler: " + (err && err.name || "unbekannt"); showDebug(); });
+  })();
+  {% endif %}
+  {% if show.draw %}
+  (() => {
+    const cv = document.getElementById("draw-canvas"), ctx = cv.getContext("2d");
+    const DRAFT = "family-draw-draft", X_ICON = {{ icon('x') | tojson }};
+    let color = "#1f2328", size = 8, eraser = false, drawing = false, last = null, undo = [];
+    const fill = () => { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height); ctx.restore(); };
+    const fit = () => {   // Pixelgröße an Anzeige anpassen, Inhalt behalten
+      const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+      const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
+      if (w === cv.width && h === cv.height) return;
+      const old = cv.width ? cv.toDataURL() : null;
+      cv.width = w; cv.height = h; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); fill();
+      if (old) paint(old);
+    };
+    const paint = (src, cb) => { const img = new Image(); img.onload = () => {   // einpassen, ohne zu verzerren
+      const k = Math.min(cv.width / img.width, cv.height / img.height), w = img.width * k, h = img.height * k;
+      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(img, (cv.width - w) / 2, (cv.height - h) / 2, w, h); ctx.restore(); cb && cb(); };
+      img.src = src; };
+    const saveDraft = () => { try { localStorage.setItem(DRAFT, cv.toDataURL()); } catch (e) {} };
+    const snapshot = () => { undo.push(ctx.getImageData(0, 0, cv.width, cv.height)); if (undo.length > 20) undo.shift(); };
+    const pos = e => { const r = cv.getBoundingClientRect(); return {x: e.clientX - r.left, y: e.clientY - r.top}; };
+    const width = e => e.pointerType === "pen" && e.pressure ? size * (0.4 + e.pressure * 1.2) : size;
+
+    cv.addEventListener("pointerdown", e => {
+      e.preventDefault(); cv.setPointerCapture(e.pointerId); snapshot(); drawing = true; last = pos(e);
+      ctx.beginPath(); ctx.fillStyle = eraser ? "#fff" : color; ctx.arc(last.x, last.y, width(e) / 2, 0, Math.PI * 2); ctx.fill();
+    });
+    cv.addEventListener("pointermove", e => {
+      if (!drawing) return;
+      const pts = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+      for (const p of pts.length ? pts : [e]) {
+        const q = pos(p);
+        ctx.beginPath(); ctx.strokeStyle = eraser ? "#fff" : color; ctx.lineWidth = eraser ? size * 2.5 : width(p);
+        ctx.lineCap = ctx.lineJoin = "round"; ctx.moveTo(last.x, last.y); ctx.lineTo(q.x, q.y); ctx.stroke(); last = q;
+      }
+    });
+    const end = () => { if (drawing) { drawing = false; window.drawDirty = true; saveDraft(); } };
+    cv.addEventListener("pointerup", end); cv.addEventListener("pointercancel", end);
+
+    document.querySelectorAll("#draw-view .swatch").forEach(b => b.onclick = () => {
+      document.querySelectorAll("#draw-view .swatch").forEach(x => x.classList.toggle("on", x === b));
+      color = b.dataset.color; eraser = false; eraserBtn.setAttribute("aria-pressed", "false");
+    });
+    document.querySelectorAll("#draw-view .size").forEach(b => b.onclick = () => {
+      document.querySelectorAll("#draw-view .size").forEach(x => x.classList.toggle("on", x === b)); size = +b.dataset.size;
+    });
+    const eraserBtn = document.getElementById("d-eraser");
+    eraserBtn.onclick = () => { eraser = !eraser; eraserBtn.setAttribute("aria-pressed", String(eraser)); };
+    document.getElementById("d-undo").onclick = () => { const s = undo.pop(); if (s) { ctx.putImageData(s, 0, 0); saveDraft(); } };
+    document.getElementById("d-clear").onclick = () => {
+      if (window.drawDirty && !confirm("Bild wegwerfen und neu anfangen?")) return;
+      snapshot(); fill(); window.drawDirty = false; try { localStorage.removeItem(DRAFT); } catch (e) {}
+    };
+    const view = document.getElementById("draw-view"), hint = document.getElementById("d-hint"), gallery = document.getElementById("d-gallery");
+    let restored = false;
+    const open = then => {
+      view.hidden = false; document.body.classList.add("drawing-open"); hint.textContent = "";
+      requestAnimationFrame(() => {
+        fit();
+        if (!restored) { restored = true; try { const d = localStorage.getItem(DRAFT); if (d) { paint(d); window.drawDirty = true; } } catch (e) {} }
+        then && then();
+      });
+    };
+    const latest = document.getElementById("d-latest"), draftHint = document.getElementById("d-draft");
+    const showDraftHint = () => (draftHint.hidden = !window.drawDirty);
+    const close = () => { view.hidden = true; document.body.classList.remove("drawing-open"); showDraftHint(); };
+    const blank = () => { snapshot(); fill(); window.drawDirty = false; try { localStorage.removeItem(DRAFT); } catch (e) {} };
+    const loadImage = src => open(() => {
+      if (window.drawDirty && !confirm("Angefangenes Bild ersetzen?")) return;
+      snapshot(); paint(src, saveDraft); window.drawDirty = false;
+    });
+    document.getElementById("d-open").onclick = () => open();
+    draftHint.onclick = () => open();
+    document.getElementById("d-new").onclick = () => open(() => {
+      if (window.drawDirty && !confirm("Angefangenes Bild verwerfen und neue Notiz beginnen?")) return;
+      blank();
+    });
+    const fig = (id, src) => `<figure data-id="${id}"><img src="${src}" alt="Älteres Bild"><button type="button" class="del" aria-label="Bild löschen">${X_ICON}</button></figure>`;
+    const setLatest = (id, src) => {   // neueste Notiz groß zeigen, die bisherige wandert in die Galerie
+      if (latest.dataset.id && latest.dataset.id !== id) gallery.insertAdjacentHTML("afterbegin", fig(latest.dataset.id, latest.querySelector("img").src));
+      latest.dataset.id = id; latest.querySelector("img").src = src;
+      document.getElementById("d-latest-cap").textContent = "gerade eben";
+      latest.hidden = false; document.getElementById("d-open").hidden = true;
+    };
+    const del = async id => fetch("{{ url_for('.delete_drawing', did='X') }}".replace("X", id), {method: "POST", headers: {"X-CSRF-Token": CSRF}});
+    latest.addEventListener("click", async e => {
+      if (e.target.closest(".del")) {
+        if (!confirm("Diese Notiz löschen?")) return;
+        await del(latest.dataset.id);
+        const next = gallery.querySelector("figure");
+        if (next) { latest.dataset.id = next.dataset.id; latest.querySelector("img").src = next.querySelector("img").src;
+                    document.getElementById("d-latest-cap").textContent = "ältere Notiz"; next.remove(); }
+        else if (gallery.hidden) { safeReload(); }   // Familie sieht keinen Verlauf – nächste Notiz vom Server
+        else { latest.dataset.id = ""; latest.hidden = true; document.getElementById("d-open").hidden = false; }
+        return;
+      }
+      loadImage(latest.querySelector("img").src);
+    });
+    const persist = async () => {   // Bild hochladen und sofort groß auf die Pinnwand hängen
+      const r = await fetch("{{ url_for('.save_drawing') }}", {method: "POST", headers: {"Content-Type": "application/json", "X-CSRF-Token": CSRF},
+                                                            body: JSON.stringify({image: cv.toDataURL("image/png")})});
+      if (!r.ok) throw new Error();
+      const d = await r.json();
+      setLatest(d.id, d.url);
+      window.drawDirty = false; try { localStorage.removeItem(DRAFT); } catch (e) {}
+    };
+    // „Fertig“ speichert automatisch, wenn etwas gemalt wurde
+    const finish = async () => {
+      const btn = document.getElementById("d-close");
+      if (window.drawDirty) {
+        btn.disabled = true; hint.textContent = "Speichert …";
+        try { await persist(); } catch (err) { hint.textContent = "Speichern hat nicht geklappt – bitte nochmal versuchen."; btn.disabled = false; return; }
+        btn.disabled = false;
+      }
+      close();
+    };
+    document.getElementById("d-close").onclick = finish;
+    document.addEventListener("keydown", e => { if (e.key === "Escape" && !view.hidden) finish(); });
+    // Neue Notizen von anderen Geräten ohne Neuladen übernehmen
+    liveHooks.push(({drawing: d}) => {
+      if (!view.hidden) return;
+      if (d && d.id !== latest.dataset.id) { setLatest(d.id, d.url); document.getElementById("d-latest-cap").textContent = d.ago; }
+      else if (!d && latest.dataset.id && gallery.hidden) { latest.dataset.id = ""; latest.hidden = true; document.getElementById("d-open").hidden = false; }
+    });
+    gallery.addEventListener("click", async e => {
+      const f = e.target.closest("figure"); if (!f) return;
+      if (e.target.closest(".del")) {
+        if (!confirm("Dieses Bild löschen?")) return;
+        await del(f.dataset.id); f.remove(); return;
+      }
+      loadImage(f.querySelector("img").src);
+    });
+
+    try { if (localStorage.getItem(DRAFT)) draftHint.hidden = false; } catch (e) {}
+    let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => view.hidden || fit(), 200); });
+  })();
+  {% endif %}
+  // Kacheln scrollen in sich: zeigen, wenn es unten weitergeht
+  (() => {
+    const all = [...document.querySelectorAll("#grid > .tile")];
+    const mark = t => t.classList.toggle("more", t.scrollHeight - t.clientHeight - t.scrollTop > 6);
+    all.forEach(t => t.addEventListener("scroll", () => mark(t), {passive: true}));
+    const sweep = () => all.forEach(mark);
+    sweep(); setInterval(sweep, 2000); window.addEventListener("resize", sweep);
+  })();
+
+  // Aufbau bearbeiten: Kacheln auf dem Raster verschieben, in der Größe ändern, entfernen und hinzufügen.
+  // Gespeichert wird erst mit „Fertig“; „Abbrechen“ lädt die Seite neu.
+  (() => {
+    const grid = document.getElementById("grid"), head = document.querySelector(".fam-head"), bar = document.getElementById("le-bar"),
+          addBox = document.getElementById("le-add"), hint = document.getElementById("le-hint"), saveBtn = document.getElementById("le-save");
+    const COLS = {{ grid.cols }}, ROWS = {{ grid.rows }}, INFO = Object.fromEntries({{ tiles | tojson }}.map(t => [t.key, t])), X_IC = {{ icon('x') | tojson }};
+    const removed = new Set(); let idle = 0;
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const tiles = () => [...grid.querySelectorAll(":scope > [data-tile]")];
+    const box = el => ({x: +el.style.getPropertyValue("--x") - 1, y: +el.style.getPropertyValue("--y") - 1,
+                        w: +el.style.getPropertyValue("--w"), h: +el.style.getPropertyValue("--h")});
+    const place = (el, b) => {
+      el.style.setProperty("--x", b.x + 1); el.style.setProperty("--y", b.y + 1); el.style.setProperty("--w", b.w); el.style.setProperty("--h", b.h);
+      el.querySelector(".le-size").textContent = `${b.w} × ${b.h}`;
+    };
+    const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    const step = () => {   // Schrittweite des Rasters in Pixeln (Zelle + Abstand)
+      const r = grid.getBoundingClientRect(), cs = getComputedStyle(grid), gx = parseFloat(cs.columnGap), gy = parseFloat(cs.rowGap);
+      const pl = parseFloat(cs.paddingLeft), pt = parseFloat(cs.paddingTop);
+      return {x: (r.width - pl - parseFloat(cs.paddingRight) + gx) / COLS, y: (r.height - pt - parseFloat(cs.paddingBottom) + gy) / ROWS, gx, gy, pl, pt};
+    };
+    const check = () => {   // überlappende Kacheln rot markieren; speichern geht erst, wenn nichts mehr überlappt
+      const ts = tiles(), bs = ts.map(box); let bad = false;
+      ts.forEach((t, i) => { const c = bs.some((b, j) => j !== i && hit(bs[i], b)); t.classList.toggle("le-clash", c); bad = bad || c; });
+      saveBtn.disabled = bad || !ts.length;
+      hint.textContent = bad ? "Rot markierte Kacheln überlappen sich." : "Ziehen zum Verschieben, Ecke unten rechts für die Größe.";
+      hint.classList.toggle("warn", bad);
+    };
+    const free = (w, h) => {   // erster freier Platz, zeilenweise von oben links
+      const bs = tiles().map(box);
+      for (let y = 0; y <= ROWS - h; y++) for (let x = 0; x <= COLS - w; x++) { const b = {x, y, w, h}; if (!bs.some(o => hit(b, o))) return b; }
+      return null;
+    };
+    const add = t => {
+      let [w, h] = t.want, b = null;
+      for (;;) { b = free(w, h); if (b || (w === t.min[0] && h === t.min[1])) break; w = Math.max(t.min[0], w - 1); h = Math.max(t.min[1], h - 1); }
+      if (!b) { toast("Kein Platz frei. Erst eine Kachel verkleinern oder entfernen."); return; }
+      const el = document.createElement("section"); el.className = "tile le-new"; el.dataset.tile = t.key;
+      el.style.cssText = `--x: ${b.x + 1}; --y: ${b.y + 1}; --w: ${b.w}; --h: ${b.h}`;
+      grid.append(el); cover(el); removed.delete(t.key); chips(); check();
+    };
+    const chips = () => {   // was gerade nicht auf dem Raster liegt, lässt sich hinzufügen
+      const here = new Set(tiles().map(t => t.dataset.tile));
+      addBox.replaceChildren(...Object.values(INFO).filter(t => !here.has(t.key)).map(t => {
+        const b = document.createElement("button"); b.type = "button"; b.className = "le-chip"; b.textContent = "+ " + t.name;
+        if (!t.ready) { b.disabled = true; b.title = "Erst unter Familie → Einrichten einrichten"; }
+        b.addEventListener("click", () => add(t)); return b;
+      }));
+    };
+    const cover = el => {   // Griff-Fläche über der Kachel: ziehen = verschieben, Ecke = Größe, Kreuz = entfernen
+      const info = INFO[el.dataset.tile], c = document.createElement("div"); c.className = "le-cover";
+      c.innerHTML = `<span class="le-name"></span><span class="le-size"></span><button type="button" class="le-del">${X_IC}</button><span class="le-grip"></span>`;
+      c.querySelector(".le-name").textContent = info.name; c.querySelector(".le-del").setAttribute("aria-label", info.name + " entfernen");
+      el.append(c); el.scrollTop = 0; place(el, box(el));
+      c.querySelector(".le-del").addEventListener("click", () => { removed.add(el.dataset.tile); el.remove(); chips(); check(); });
+      c.addEventListener("pointerdown", e => {
+        if (e.target.closest(".le-del")) return;
+        e.preventDefault(); c.setPointerCapture(e.pointerId);
+        const resize = !!e.target.closest(".le-grip"), from = box(el), s = step(), x0 = e.clientX, y0 = e.clientY, min = info.min;
+        el.classList.add("le-active");
+        const move = ev => {
+          const dx = Math.round((ev.clientX - x0) / s.x), dy = Math.round((ev.clientY - y0) / s.y);
+          place(el, resize ? {...from, w: clamp(from.w + dx, min[0], COLS - from.x), h: clamp(from.h + dy, min[1], ROWS - from.y)}
+                           : {...from, x: clamp(from.x + dx, 0, COLS - from.w), y: clamp(from.y + dy, 0, ROWS - from.h)});
+          check();
+        };
+        const done = () => { el.classList.remove("le-active"); c.removeEventListener("pointermove", move);
+                             c.removeEventListener("pointerup", done); c.removeEventListener("pointercancel", done); };
+        c.addEventListener("pointermove", move); c.addEventListener("pointerup", done); c.addEventListener("pointercancel", done);
+      });
+    };
+    const dots = () => {   // Rasterpunkte genau in die Lücken zwischen den Zellen legen
+      const s = step(); grid.style.backgroundSize = `${s.x}px ${s.y}px`;
+      grid.style.backgroundPosition = `${s.pl - s.gx / 2 - s.x / 2}px ${s.pt - s.gy / 2 - s.y / 2}px`;
+    };
+    const touched = () => { clearTimeout(idle); idle = setTimeout(() => location.reload(), 180000); };   // vergessen? Nach 3 Minuten verwerfen
+    document.getElementById("le-open").addEventListener("click", () => {
+      bar.style.height = head.getBoundingClientRect().height + "px";     // gleiche Höhe wie die Kopfzeile: das Raster bleibt, wo es ist
+      document.body.classList.add("layout-edit");
+      tiles().forEach(cover); chips(); check(); dots(); touched();
+      document.addEventListener("pointerdown", touched, true);
+    });
+    window.addEventListener("resize", () => document.body.classList.contains("layout-edit") && dots());
+    const send = (url, body) => fetch(url, {method: "POST", headers: {"Content-Type": "application/json", "X-CSRF-Token": CSRF}, body: JSON.stringify(body || {})})
+      .then(async r => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || "Speichern hat nicht geklappt."); location.reload(); })
+      .catch(err => toast(err.message));
+    saveBtn.addEventListener("click", () => send("{{ url_for('.layout_save') }}",
+      {tiles: Object.fromEntries(tiles().map(t => [t.dataset.tile, box(t)])), hidden: [...removed]}));
+    document.getElementById("le-cancel").addEventListener("click", () => location.reload());
+    document.getElementById("le-reset").addEventListener("click", () => confirm("Aufbau auf die Vorgabe zurücksetzen?") && send("{{ url_for('.layout_reset') }}"));
+  })();
+
+  {% if md %}
+  // Monatskalender: so viele Termine je Tag, wie hineinpassen – Rest als „+n“
+  (() => {
+    const cells = document.querySelectorAll(".fam-month .cal-day");
+    const fit = () => cells.forEach(cell => {
+      const items = [...cell.querySelectorAll(".cal-ev")], more = cell.querySelector(".cal-more");
+      items.forEach(i => (i.hidden = false)); more.hidden = true;
+      let n = 0;
+      while (cell.scrollHeight > cell.clientHeight + 1 && n < items.length) {
+        items[items.length - 1 - n].hidden = true; n++; more.textContent = "+" + n; more.hidden = false;
+      }
+    });
+    let t; window.addEventListener("resize", () => { clearTimeout(t); t = setTimeout(fit, 80); });
+    document.fonts && document.fonts.ready.then(fit); fit();
+  })();
+  {% endif %}
+  {% if photos | length > 1 %}
+  const photos = {{ photos | tojson }}; let i = 0;
+  const img = document.getElementById("mem-img"), cap = document.getElementById("mem-cap");
+  setInterval(() => {
+    i = (i + 1) % photos.length; const p = photos[i];
+    img.style.opacity = 0;
+    setTimeout(() => { img.src = "{{ url_for('.photo', asset_id='X') }}".replace("X", p.id); cap.textContent = p.label; }, 400);
+  }, 10000);
+  img.addEventListener("load", () => (img.style.opacity = 1));
+  {% endif %}
+</script>
+</body>
+</html>

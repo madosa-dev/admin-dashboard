@@ -1,0 +1,175 @@
+{% extends "base.html" %}
+{% from "_ui.html" import ico %}
+{% block title %}FRITZ!Box · Admin-Dashboard{% endblock %}
+{% block main_class %}container wide{% endblock %}
+{% block content %}
+<h1>FRITZ!Box</h1>
+
+<div class="grid">
+  <section class="card stat-card">
+    <h2>{{ info.NewModelName or 'FRITZ!Box' }}</h2>
+    <p class="small">FRITZ!OS {{ info.NewSoftwareVersion or '?' }} · läuft seit {{ info.NewUpTime | duration }}</p>
+    <p class="small">Öffentliche IPv4: <span class="mono">{{ ext_ip or '–' }}</span></p>
+    <p class="small">DynDNS: {{ ddns.NewDomain or '–' }} ·
+      <span class="{{ '' if ddns.NewStatusIPv4 == 'updated' else 'warn-text' }}">{{ {'updated': 'aktuell', 'offline': 'noch kein Update'}.get(ddns.NewStatusIPv4, ddns.NewStatusIPv4 or '–') }}</span></p>
+  </section>
+  {% for w in wlans %}
+  <section class="card stat-card" id="{{ 'wlan' if loop.first }}">
+    <div class="card-head">
+      <h2>{{ 'Gäste-WLAN' if w.guest else ('WLAN ' ~ ('2,4 GHz' if (w.NewChannel or '0') | int <= 14 else '5 GHz')) }}</h2>
+      <span class="tag {{ 'add' if w.NewEnable == '1' else 'muted-tag' }}">{{ 'an' if w.NewEnable == '1' else 'aus' }}</span>
+    </div>
+    <p><strong>{{ w.NewSSID }}</strong> <span class="muted small">Kanal {{ w.NewChannel }}</span></p>
+    <div class="row">
+      <a class="btn small" href="{{ url_for('.wlan_qr', index=w.index) }}">QR-Code &amp; Passwort</a>
+      {% if w.guest %}
+      <form method="post" action="{{ url_for('.wlan_toggle', index=w.index) }}" class="inline"
+            {% if w.NewEnable == '1' %}data-confirm="Gäste-WLAN ausschalten? Verbundene Gäste fliegen raus."{% endif %}>
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <input type="hidden" name="enable" value="{{ '0' if w.NewEnable == '1' else '1' }}">
+        <input type="hidden" name="ssid" value="{{ w.NewSSID }}">
+        <button class="btn small {{ '' if w.NewEnable == '1' else 'primary' }}">{{ 'Ausschalten' if w.NewEnable == '1' else 'Einschalten' }}</button>
+      </form>
+      {% endif %}
+    </div>
+  </section>
+  {% endfor %}
+</div>
+
+<section class="card" id="geraete">
+  <div class="card-head">
+    <h2>Geräte <span class="count">{{ hosts | selectattr('online', 'equalto', '1') | list | length }} online · {{ hosts | length }} bekannt</span></h2>
+    <div class="row tight host-filters">
+      <input id="hostfilter" placeholder="Suchen …" size="16">
+      <label class="check small"><input type="checkbox" id="onlyon" checked> nur online</label>
+      <label class="check small"><input type="checkbox" id="onlyweb"> nur mit Web</label>
+      <select id="hostsort" class="only-m" aria-label="Sortieren">
+        <option value="on:desc">Online zuerst</option><option value="name:asc">Name A–Z</option>
+        <option value="name:desc">Name Z–A</option><option value="ip:asc">IP</option>
+        <option value="web:asc">Mit Web zuerst</option><option value="conn:asc">Verbindung</option>
+        <option value="mac:asc">MAC</option>
+      </select>
+    </div>
+  </div>
+  <div class="row spread small muted web-status">
+    <span>Weboberflächen: {% if web.last_run %}{{ web_count }} gefunden · gesucht {{ web.last_run | ago }}
+      ({{ web.duration | round | int }} s){% else %}noch nicht gesucht{% endif %} · automatisch alle 10 Minuten</span>
+    <form method="post" action="{{ url_for('.webscan_now') }}" class="inline">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="btn ghost small" onclick="this.textContent='Suche …'">Jetzt suchen</button>
+    </form>
+  </div>
+  <div class="row spread small muted web-status">
+    <span>Vollscan (alle Ports der Server: Proxmox-Container/VMs und Geräte am Kabel):
+      {% if full_running %}läuft seit {{ full_running | ago }} …
+      {% elif web.full_last_run %}{{ web.full_checked }} Geräte · {{ web.full_last_run | ago }} ({{ '%d s' % web.full_duration if web.full_duration < 60 else web.full_duration | duration }})
+        {%- if web.full_skipped %} · {{ web.full_skipped }} mit Firewall übersprungen{% endif %}
+      {% else %}noch nicht gelaufen{% endif %} · automatisch alle 6 Stunden</span>
+    <form method="post" action="{{ url_for('.fullscan_now') }}" class="inline">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="btn ghost small" {{ 'disabled' if full_running }}>Vollscan starten</button>
+    </form>
+  </div>
+  <div class="table-wrap">
+  <table class="table" id="hosts">
+    <thead><tr>
+      <th data-key="on"><button type="button" class="th-sort" aria-label="Status"><span class="dot up"></span></button></th>
+      <th data-key="name"><button type="button" class="th-sort">Name</button></th>
+      <th data-key="ip" class="hide-m"><button type="button" class="th-sort">IP</button></th>
+      <th data-key="web"><button type="button" class="th-sort">Web</button></th>
+      <th data-key="mac" class="hide-m"><button type="button" class="th-sort">MAC</button></th>
+      <th data-key="conn" class="hide-m"><button type="button" class="th-sort">Verbindung</button></th>
+      <th></th></tr></thead>
+    <tbody>
+    {% for h in hosts %}
+      <tr data-on="{{ h.online }}" data-web="{{ '1' if h.web else '0' }}"
+          data-s-on="{{ h.online }}" data-s-name="{{ h.HostName }}" data-s-ip="{{ h.IPAddress }}"
+          data-s-web="{{ h.web[0].title if h.web else '' }}" data-s-mac="{{ h.MACAddress }}"
+          data-s-conn="{{ h.InterfaceType or '' }}{{ ' Gast' if h['X_AVM-DE_Guest'] == '1' }}" data-s-speed="{{ h['X_AVM-DE_Speed'] or 0 }}"
+          data-q="{{ (h.HostName ~ ' ' ~ h.IPAddress ~ ' ' ~ h.MACAddress ~ ' ' ~ (h.web or []) | map(attribute='title') | join(' ')) | lower }}">
+        <td><span class="dot {{ 'up' if h.online == '1' else 'off' }}"
+          {%- if h.seen %} title="online – antwortet, auch wenn die FRITZ!Box das Gerät als offline führt"{% endif %}></span></td>
+        <td>{% if h.web %}<a href="{{ h.web[0].url }}" target="_blank" rel="noopener">{{ h.HostName }}</a>{% else %}{{ h.HostName }}{% endif %}
+          <span class="only-m mono small muted">{{ h.IPAddress }}</span></td>
+        <td class="mono small hide-m">{{ h.IPAddress }}</td>
+        <td>{% if h.web %}<div class="weblinks">{% endif %}{% for w in h.web or [] %}<a class="weblink" href="{{ w.url }}" target="_blank" rel="noopener" title="{{ w.url }}">
+          {%- if w.scheme == 'https' %}<span aria-label="HTTPS">{{ ico('lock') }}</span> {% endif %}{{ w.title or w.scheme ~ ':' ~ w.port }}
+          {%- if w.title and w.port not in (80, 443) %} <span class="muted">:{{ w.port }}</span>{% endif %} ↗</a>{% endfor %}{% if h.web %}</div>{% endif %}</td>
+        <td class="mono small muted hide-m">{{ h.MACAddress }}</td>
+        <td class="small hide-m">{{ h.InterfaceType or '–' }}{% if h['X_AVM-DE_Guest'] == '1' %} <span class="tag muted-tag">Gast</span>{% endif %}
+            {% if h['X_AVM-DE_Speed'] and h.Active == '1' %}<span class="muted">· {{ h['X_AVM-DE_Speed'] }} Mbit/s</span>{% endif %}</td>
+        <td class="right">{% if h.MACAddress and h.online != '1' %}
+          <form method="post" action="{{ url_for('.wake') }}" class="inline">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="mac" value="{{ h.MACAddress }}"><input type="hidden" name="name" value="{{ h.HostName }}">
+            <button class="btn ghost small" title="Wake-on-LAN">Wecken</button></form>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section class="card">
+  <h2>Portfreigaben (IPv4) <span class="count">{{ ports | length }}</span></h2>
+  <table class="table rows-m">
+    <thead><tr><th></th><th>Beschreibung</th><th>Extern</th><th>Ziel</th></tr></thead>
+    <tbody>
+    {% for p in ports %}
+      <tr class="{{ 'muted' if p.NewEnabled != '1' }}">
+        <td class="lead"><span class="dot {{ 'up' if p.NewEnabled == '1' else 'off' }}"></span></td>
+        <td>{{ p.NewPortMappingDescription or '–' }}</td>
+        <td class="mono inl" data-label="Extern">{{ p.NewExternalPort }}/{{ p.NewProtocol }}</td>
+        <td class="mono inl" data-label="Ziel">{{ p.NewInternalClient }}:{{ p.NewInternalPort }} <span class="muted small">{{ p.host_name }}</span></td>
+      </tr>
+    {% else %}
+      <tr><td colspan="4" class="muted">Keine Portfreigaben gefunden (IPv6-Freigaben werden hier nicht angezeigt).</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+  const q = document.getElementById("hostfilter"), on = document.getElementById("onlyon"), web = document.getElementById("onlyweb");
+  const apply = () => document.querySelectorAll("#hosts tbody tr").forEach(tr =>
+    tr.hidden = (on.checked && tr.dataset.on !== "1") || (web.checked && tr.dataset.web !== "1")
+                || !tr.dataset.q.includes(q.value.toLowerCase()));
+  q.addEventListener("input", apply); on.addEventListener("change", apply); web.addEventListener("change", apply); apply();
+
+  // Sortieren: Klick auf den Spaltenkopf (nochmal = umgekehrt), am Handy über die Auswahl. Leere Werte stehen immer unten,
+  // bei Gleichstand entscheidet der Name. Die Wahl merkt sich der Browser.
+  const tbody = document.querySelector("#hosts tbody"), heads = document.querySelectorAll("#hosts th[data-key]");
+  const sel = document.getElementById("hostsort"), KEY = "fritzbox-hosts-sort";
+  const FIRST = {on: "desc"};                                  // Status: zuerst online
+  const coll = new Intl.Collator("de", {numeric: true, sensitivity: "base"});
+  const ipNum = s => { const p = (s || "").split("."); return p.length === 4 && p.every(x => /^\d+$/.test(x)) ? p.reduce((a, x) => a * 256 + +x, 0) : null; };
+  const get = (tr, k) => tr.dataset["s" + k[0].toUpperCase() + k.slice(1)] || "";
+  const byIp = (x, y) => { const a = ipNum(x), b = ipNum(y); return a !== null && b !== null ? a - b : coll.compare(x, y); };
+  let cur = null;
+  function sortBy(k, dir) {
+    const f = dir === "desc" ? -1 : 1;
+    const rows = [...tbody.rows].sort((a, b) => {
+      const x = get(a, k), y = get(b, k);
+      if (!x !== !y) return x ? -1 : 1;
+      return (k === "ip" ? byIp(x, y) : coll.compare(x, y)) * f
+        || (k === "conn" ? +get(b, "speed") - +get(a, "speed") : 0)
+        || coll.compare(get(a, "name"), get(b, "name")) || byIp(get(a, "ip"), get(b, "ip"));
+    });
+    tbody.append(...rows);
+    heads.forEach(th => th.setAttribute("aria-sort", th.dataset.key !== k ? "none" : dir === "asc" ? "ascending" : "descending"));
+    cur = k + ":" + dir;
+    if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
+    try { localStorage.setItem(KEY, cur); } catch (e) {}
+  }
+  heads.forEach(th => th.querySelector("button").addEventListener("click", () => {
+    const k = th.dataset.key, first = FIRST[k] || "asc";
+    sortBy(k, cur === k + ":" + first ? (first === "asc" ? "desc" : "asc") : first);
+  }));
+  sel.addEventListener("change", () => sortBy(...sel.value.split(":")));
+  let saved = "on:desc";
+  try { saved = localStorage.getItem(KEY) || saved; } catch (e) {}
+  const [sk, sd] = saved.split(":"), known = [...heads].some(th => th.dataset.key === sk);
+  sortBy(known ? sk : "on", known ? (sd === "desc" ? "desc" : "asc") : "desc");
+</script>
+{% endblock %}
