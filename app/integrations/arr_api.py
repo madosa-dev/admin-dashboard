@@ -1,4 +1,4 @@
-"""Medien-Apps („Arr“): Radarr, Sonarr, Prowlarr, SABnzbd, qBittorrent, Seerr und Jellyfin.
+"""Medien-Apps („Arr“): Radarr, Sonarr, Prowlarr, SABnzbd, qBittorrent, Seerr, Jellyfin und Recyclarr.
 
 Jede Klasse liefert schon aufbereitete, kleine Dicts – das Tool muss die Eigenheiten der APIs nicht kennen.
 """
@@ -43,6 +43,22 @@ def _sxe(season, episode) -> str:
         return f"S{int(season):02d}E{int(episode):02d}"
     except (TypeError, ValueError):
         return ""
+
+
+class Recyclarr:
+    """Ab v9 liefert die Server-API die Version einschließlich Build-Metadaten."""
+
+    def __init__(self, url: str, api_key: str):
+        self.base = url.rstrip("/")
+        self.headers = {"Authorization": f"Bearer {api_key}"}
+
+    def version(self) -> str:
+        status, data = request("GET", self.base + "/api/v1/server", headers=self.headers, timeout=10)
+        _check("Recyclarr", status, data)
+        version = data.get("version") if isinstance(data, dict) else None
+        if not isinstance(version, str) or not version.split("+", 1)[0].strip():
+            raise ArrError("Recyclarr hat keine Serverversion gemeldet.")
+        return version.split("+", 1)[0].strip()
 
 
 # --- Radarr / Sonarr / Prowlarr ---------------------------------------------------------------

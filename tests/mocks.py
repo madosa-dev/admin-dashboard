@@ -442,7 +442,7 @@ class Ionos(BaseHTTPRequestHandler):
             return
         if self.path.startswith("/immich/api/"):
             return self._immich()
-        if self.path.startswith(("/radarr/", "/sonarr/", "/prowlarr/", "/sab/", "/qbit/", "/seerr/", "/jf/", "/__arr", "/gh/")):
+        if self.path.startswith(("/radarr/", "/sonarr/", "/prowlarr/", "/sab/", "/qbit/", "/seerr/", "/jf/", "/recyclarr/", "/__arr", "/gh/")):
             return self._arr()
         if self.path.startswith("/ha/api/"):
             return self._ha()
@@ -482,6 +482,10 @@ class Ionos(BaseHTTPRequestHandler):
                 ARR.update(upd)
             return self._send(200, ARR)
         app = path.split("/")[1]
+        if path == "/recyclarr/api/v1/server" and self.command == "GET":
+            if self.headers.get("Authorization") != "Bearer recyclarr-key":
+                return self._send(401, {"detail": "Unauthorized"})
+            return self._send(200, {"version": ARR["ver"].get("recyclarr", "9.2.0+Branch.master.Sha.abc123")})
         if app == "gh":
             return self._send(200, ARR["gh"].get("/".join(path.split("/")[3:5]), []))
         if app in ("radarr", "sonarr", "prowlarr"):
@@ -961,7 +965,7 @@ class Ionos(BaseHTTPRequestHandler):
             return self._send(200, {"files": sorted(ftp_state["files"])})
         if self.path.startswith("/immich/api/"):
             return self._immich()
-        if self.path.startswith(("/radarr/", "/sonarr/", "/prowlarr/", "/sab/", "/qbit/", "/seerr/", "/jf/", "/__arr", "/gh/")):
+        if self.path.startswith(("/radarr/", "/sonarr/", "/prowlarr/", "/sab/", "/qbit/", "/seerr/", "/jf/", "/recyclarr/", "/__arr", "/gh/")):
             return self._arr()
         if self.path.startswith("/ha/api/"):
             return self._ha()
@@ -1129,7 +1133,7 @@ class Ionos(BaseHTTPRequestHandler):
     def do_DELETE(self):
         if self.path.startswith("/caldav/"):
             return self._caldav_file()
-        if self.path.startswith(("/radarr/", "/sonarr/", "/prowlarr/", "/sab/", "/qbit/", "/seerr/", "/jf/", "/__arr", "/gh/")):
+        if self.path.startswith(("/radarr/", "/sonarr/", "/prowlarr/", "/sab/", "/qbit/", "/seerr/", "/jf/", "/recyclarr/", "/__arr", "/gh/")):
             return self._arr()
         bid = self.path.rsplit("/", 1)[-1]
         if self.path == "/dyndns":

@@ -40,6 +40,8 @@ def settings() -> dict:
 
 
 def _web(app: str) -> str:
+    if app == "recyclarr":  # Der Versionszugang bietet nicht zwingend eine Weboberfläche.
+        return ""
     url = integrations.section("arr").get(f"{app}_url", "").rstrip("/")
     return url + "/web/" if app == "jellyfin" and url else url
 
@@ -47,7 +49,8 @@ def _web(app: str) -> str:
 def _client(app: str):
     return {"radarr": lambda: integrations.arr("radarr"), "sonarr": lambda: integrations.arr("sonarr"),
             "prowlarr": lambda: integrations.arr("prowlarr"), "sabnzbd": integrations.sabnzbd,
-            "qbit": integrations.qbittorrent, "seerr": integrations.seerr, "jellyfin": integrations.jellyfin}[app]()
+            "qbit": integrations.qbittorrent, "seerr": integrations.seerr, "jellyfin": integrations.jellyfin,
+            "recyclarr": integrations.recyclarr}[app]()
 
 
 def test_all() -> str:

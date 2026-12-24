@@ -22,7 +22,7 @@ FIELDS = {
     "homeassistant": [("url", "text"), ("token", "secret"), ("verify_ssl", "bool")],
     "ebay": [("client_id", "text"), ("client_secret", "secret")],
     "bambu": [("host", "text"), ("access_code", "secret")],
-    "arr": [(f"{a}_{f}", k) for a in ("radarr", "sonarr", "prowlarr", "sabnzbd", "seerr", "jellyfin")
+    "arr": [(f"{a}_{f}", k) for a in ("radarr", "sonarr", "prowlarr", "sabnzbd", "seerr", "jellyfin", "recyclarr")
             for f, k in (("url", "text"), ("key", "secret"))]
            + [("qbit_url", "text"), ("qbit_user", "text"), ("qbit_password", "secret")],
 }

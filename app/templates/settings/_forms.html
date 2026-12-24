@@ -211,13 +211,14 @@
       <li><strong>SABnzbd:</strong> <em>Config (Zahnrad) → General → Security → API Key</em> (nicht der NZB-Key).</li>
       <li><strong>Seerr:</strong> <em>Einstellungen → Allgemein → API-Schlüssel</em>.</li>
       <li><strong>Jellyfin:</strong> <em>Dashboard → API-Schlüssel → +</em>, Name z. B. <code>Dashboard</code>.</li>
+      <li><strong>Recyclarr ab Version 9</strong> nutzt <code>RECYCLARR_API_KEY</code>. Das Dashboard liest nur die Serverversion über <code>/api/v1/server</code>.</li>
       <li><strong>qBittorrent:</strong> Benutzer und Passwort der Weboberfläche. Nach 5 falschen Versuchen sperrt qBittorrent
           die Adresse des Dashboards für eine Stunde. Ohne qBittorrent fehlt nur der VPN-Status und „Torrents pausieren“.</li>
     </ol>
   </details>
   <form method="post" action="{{ url_for('settings.save', name='arr', next=back or none) }}" class="stack">
     <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
-    {% for key, label, port in [('radarr', 'Radarr', 7878), ('sonarr', 'Sonarr', 8989), ('prowlarr', 'Prowlarr', 9696), ('sabnzbd', 'SABnzbd', 8080), ('seerr', 'Seerr', 5055), ('jellyfin', 'Jellyfin', 8096)] %}
+    {% for key, label, port in [('radarr', 'Radarr', 7878), ('sonarr', 'Sonarr', 8989), ('prowlarr', 'Prowlarr', 9696), ('sabnzbd', 'SABnzbd', 8080), ('seerr', 'Seerr', 5055), ('jellyfin', 'Jellyfin', 8096), ('recyclarr', 'Recyclarr', 7982)] %}
     <div class="row">
       <label class="grow">{{ label }} – Adresse <input name="{{ key }}_url" value="{{ cfg.arr[key ~ '_url'] }}" placeholder="http://192.168.178.20:{{ port }}"></label>
       <div class="grow">{{ secret(key ~ '_key', cfg.arr[key ~ '_key'], 'API-Schlüssel') }}</div>

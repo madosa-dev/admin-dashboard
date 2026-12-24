@@ -20,10 +20,11 @@ log = logging.getLogger("arr")
 GITHUB = "https://api.github.com"            # die Tests setzen hier den Mock ein
 STARR = ("radarr", "sonarr", "prowlarr")
 REPOS = {"sabnzbd": "sabnzbd/sabnzbd", "qbit": "qbittorrent/qBittorrent", "seerr": "seerr-team/seerr",
-         "jellyfin": "jellyfin/jellyfin"}
+         "jellyfin": "jellyfin/jellyfin", "recyclarr": "recyclarr/recyclarr"}
 ROLE = {"radarr": "lädt Filme", "sonarr": "lädt Serien", "prowlarr": "verwaltet die Indexer (Usenet)",
         "sabnzbd": "lädt aus dem Usenet", "qbit": "Torrent-Client im Docker-Container hinter einem VPN",
         "seerr": "nimmt Film- und Serienwünsche der Familie an",
+        "recyclarr": "gleicht Qualitätsprofile und benutzerdefinierte Formate mit Radarr und Sonarr ab",
         "jellyfin": "Medienserver unter Linux mit Intel-Grafik (QSV), Wiedergabe im Browser und am Fernseher"}
 FIRST_DAYS = 14          # allererster Bericht: Versionen der letzten zwei Wochen, damit man gleich etwas sieht
 STALE_DAYS = 7           # so lange darf eine neue Version auf sich warten lassen, bevor der Bericht daran erinnert

@@ -1228,22 +1228,25 @@ try:
     integrations.save_section("arr", {"radarr_url": M + "/radarr", "radarr_key": "radarr-key", "sonarr_url": M + "/sonarr",
                                       "sonarr_key": "sonarr-key", "prowlarr_url": M + "/prowlarr", "prowlarr_key": "prowlarr-key",
                                       "sabnzbd_url": M + "/sab", "sabnzbd_key": "sab-key", "seerr_url": M + "/seerr",
+                                      "recyclarr_url": M + "/recyclarr", "recyclarr_key": "recyclarr-key",
                                       "seerr_key": "seerr-key", "jellyfin_url": M + "/jf", "jellyfin_key": "jf-key",
                                       "qbit_url": M + "/qbit", "qbit_user": "admin", "qbit_password": "qbit-pass"})
     st = c.get("/settings/").get_data(as_text=True)
-    ok("Arr: Schlüssel erscheinen nie in den Einstellungen", 'id="arr"' in st and "radarr-key" not in st and "qbit-pass" not in st)
+    ok("Arr: Schlüssel erscheinen nie in den Einstellungen", 'id="arr"' in st and "radarr-key" not in st and "qbit-pass" not in st
+       and 'name="recyclarr_key"' in st and "recyclarr-key" not in st)
     ARR_FORM = {"_csrf": at, "qbit_url": M + "/qbit", "qbit_user": "admin",
                 **{f"{a}_url": M + "/" + {"sabnzbd": "sab", "jellyfin": "jf"}.get(a, a)
-                   for a in ("radarr", "sonarr", "prowlarr", "sabnzbd", "seerr", "jellyfin")}}
+                   for a in ("radarr", "sonarr", "prowlarr", "sabnzbd", "seerr", "jellyfin", "recyclarr")}}
     r = c.post("/settings/arr", data={**ARR_FORM, "radarr_key": "falsch"}, follow_redirects=True)
     ok("Arr: falscher Schlüssel wird beim Testen gemeldet, andere Apps trotzdem", "Radarr: API-Schlüssel ungültig" in r.get_data(as_text=True)
        and "Sonarr 4.0.20" in r.get_data(as_text=True))
     r = c.post("/settings/arr", data={**ARR_FORM, "radarr_key": "radarr-key"}, follow_redirects=True)
-    ok("Arr: Test über alle sieben Apps", "Verbunden: Radarr 7.0.3" in r.get_data(as_text=True) and "Jellyfin 12.4.0" in r.get_data(as_text=True)
-       and "qBittorrent v5.1.2" in r.get_data(as_text=True))
+    ok("Arr: Test über alle acht Apps", "Verbunden: Radarr 7.0.3" in r.get_data(as_text=True) and "Jellyfin 12.4.0" in r.get_data(as_text=True)
+       and "qBittorrent v5.1.2" in r.get_data(as_text=True) and "Recyclarr 9.2.0" in r.get_data(as_text=True))
     from app.tools import arr as arr_tool
     cache.clear("arr:")
     ap = c.get("/arr/").get_data(as_text=True)
+    ok("Arr: Recyclarr zeigt die Version ohne Build-Metadaten", "Recyclarr" in ap and "9.2.0" in ap and "Branch.master" not in ap)
     ok("Arr: Anfrage mit deutschem Titel, Poster und Knöpfen", "Dune: Teil Drei" in ap and "image.tmdb.org/t/p/w154/dune3.jpg" in ap
        and "/arr/request/7/approve" in ap and "von Paula" in ap)
     ok("Arr: Downloads beider Apps, hängender zuerst mit Grund", ap.index("Severance") < ap.index("Dune: Part Three")
@@ -1263,6 +1266,12 @@ try:
        and http("GET", M + "/__arr")[1]["removed"] == [["sonarr", 21, "true", "true"]])
     ok("Arr: qBittorrent meldet sich nur einmal an", http("GET", M + "/__arr")[1]["qbit_logins"] == 1)
     from app.integrations import arr_api
+    try:
+        arr_api.Recyclarr(M + "/recyclarr", "falsch").version()
+        bad = ""
+    except IntegrationError as e:
+        bad = str(e)
+    ok("Arr: Recyclarr weist ungültigen Bearer-Token zurück", "Recyclarr: API-Schlüssel ungültig" in bad)
     http("POST", M + "/__arr", body={"qbit_v4": True})
     arr_api._qbit_sid.clear()
     v4_ok = arr_api.QBittorrent(M + "/qbit", "admin", "qbit-pass").version() == "v5.1.2"
@@ -1357,6 +1366,7 @@ try:
         "gh": {"qbittorrent/qBittorrent": [{"tag_name": "release-5.4.0beta1", "published_at": rel_iso(0.2), "prerelease": True, "body": "- Beta"},
                                            {"tag_name": "release-5.3.1", "published_at": rel_iso(10), "prerelease": False,
                                             "body": "- BUGFIX: Fix crash on start (glassez) #25070"}],
+               "recyclarr/recyclarr": [{"tag_name": "v9.3.0", "published_at": rel_iso(20), "body": "- Sync"}],
                "seerr-team/seerr": [{"tag_name": "v3.5.2", "published_at": rel_iso(30), "body": "- alt"}],
                "jellyfin/jellyfin": [{"tag_name": "v12.5.0", "published_at": rel_iso(20), "body": "- Groß"},
                                      {"tag_name": "v10.11.9", "published_at": rel_iso(0.1), "body": "- Nachzügler des alten Zweigs"}]}})
@@ -1379,6 +1389,7 @@ try:
        "  • Sicherheit: Hostnamen werden geprüft\n🆕 qBittorrent 5.3.1 – läuft noch v5.1.2\n" in rep
        and "Vierter Punkt" not in rep and "⬆️ Jellyfin 12.5.0 wartet seit 20 Tagen (läuft: 12.4.0)" in rep
        and "10.11.9" not in rep and "5.4.0" not in rep and "Seerr 3.5.2" not in rep and ai_news == 2
+       and "Recyclarr 9.3.0 wartet seit 20 Tagen (läuft: 9.2.0)" in rep
        and "radarr:7.1.0.11000" in arr_tool.settings()["rel_notes"]
        and arr_tool.settings()["versions"].get("radarr") == "7.0.3.10918")
     arr_tool.report_job(now=morning.replace(minute=40))

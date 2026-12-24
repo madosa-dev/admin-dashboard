@@ -136,7 +136,7 @@ def _arr_admin() -> dict[tuple[str, int], str]:
     c = integrations.section("arr")
     out = {}
     for app, name in (("radarr", "Radarr"), ("sonarr", "Sonarr"), ("prowlarr", "Prowlarr"),
-                      ("sabnzbd", "SABnzbd"), ("qbit", "qBittorrent")):
+                      ("sabnzbd", "SABnzbd"), ("qbit", "qBittorrent"), ("recyclarr", "Recyclarr")):
         u = urllib.parse.urlsplit(c.get(f"{app}_url") or "")
         if u.hostname:
             try:

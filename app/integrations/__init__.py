@@ -3,7 +3,7 @@
 Gespeichert in /var/lib/admin-dashboard/integrations.json (nur für den
 Dienstbenutzer lesbar). Tools holen sich fertige Clients über ionos(),
 fritzbox(), proxmox(), npm(), immich(), caldav(), battlenet(), homeassistant(), ebay(), bambu(host)
-und für die Medien-Apps arr("radarr"|"sonarr"|"prowlarr"), sabnzbd(), qbittorrent(), seerr(), jellyfin().
+und für die Medien-Apps arr("radarr"|"sonarr"|"prowlarr"), sabnzbd(), qbittorrent(), seerr(), jellyfin(), recyclarr().
 """
 
 from __future__ import annotations
@@ -35,14 +35,15 @@ DEFAULTS: dict[str, dict] = {
             "sabnzbd_url": "", "sabnzbd_key": "",
             "qbit_url": "", "qbit_user": "", "qbit_password": "",
             "seerr_url": "", "seerr_key": "",
-            "jellyfin_url": "", "jellyfin_key": ""},
+            "jellyfin_url": "", "jellyfin_key": "",
+            "recyclarr_url": "", "recyclarr_key": ""},
 }
 # Medien-Apps: Schlüssel → Anzeigename (Reihenfolge = Anzeige im Tool „Arr“)
 ARR_APPS = {"radarr": "Radarr", "sonarr": "Sonarr", "prowlarr": "Prowlarr", "sabnzbd": "SABnzbd",
-            "qbit": "qBittorrent", "seerr": "Seerr", "jellyfin": "Jellyfin"}
+            "qbit": "qBittorrent", "seerr": "Seerr", "jellyfin": "Jellyfin", "recyclarr": "Recyclarr"}
 # Felder, die nie im Klartext an die Oberfläche gehen
 SECRETS = {"api_key", "password", "secret", "ntfy_token", "client_secret", "token", "qbit_password", "access_code",
-           *(f"{a}_key" for a in ("radarr", "sonarr", "prowlarr", "sabnzbd", "seerr", "jellyfin"))}
+           *(f"{a}_key" for a in ("radarr", "sonarr", "prowlarr", "sabnzbd", "seerr", "jellyfin", "recyclarr"))}
 
 
 class IntegrationError(Exception):
@@ -235,6 +236,12 @@ def seerr():
     from .arr_api import Seerr
     c = _arr_need("seerr")
     return Seerr(c["seerr_url"], c["seerr_key"])
+
+
+def recyclarr():
+    from .arr_api import Recyclarr
+    c = _arr_need("recyclarr")
+    return Recyclarr(c["recyclarr_url"], c["recyclarr_key"])
 
 
 def jellyfin():
